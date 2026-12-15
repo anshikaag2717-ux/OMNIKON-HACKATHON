@@ -1,0 +1,553 @@
+{
+  "report_version": 1,
+  "generated_at_utc": "2026-12-15T09:09:24+00:00",
+  "note": "All metrics are computed by ML/train.py on the held-out test split unless stated otherwise. 'probability' values come from a class-balanced model and are NOT calibrated: they overstate the real dropout rate (see calibration_test).",
+  "environment": {
+    "python": "3.14.3",
+    "scikit_learn": "1.9.0",
+    "pandas": "3.0.5",
+    "numpy": "2.5.2",
+    "joblib": "1.5.3"
+  },
+  "data": {
+    "path": "ML/DATA/student_dropout_dataset.csv",
+    "rows": 10000,
+    "columns": 19,
+    "content_sha256": "84cc9fb3631788e5f5651a85397b7fe1e7c0a0d092e3fbba62db62310a8e4594",
+    "target": "Dropout",
+    "positive_class": "1 = dropped out",
+    "dropout_rate": 0.2354,
+    "missing_values": {
+      "Family_Income": 500,
+      "Study_Hours_per_Day": 500,
+      "Stress_Index": 500,
+      "Parental_Education": 511
+    }
+  },
+  "split": {
+    "method": "train_test_split, stratified on Dropout",
+    "test_size": 0.2,
+    "random_state": 42,
+    "train_rows": 8000,
+    "test_rows": 2000,
+    "train_dropout_rate": 0.235375,
+    "test_dropout_rate": 0.2355,
+    "test_student_ids_sha256": "b5d1cee69f59abc732f211b94c0e58ac2f40b79cdc9c80d64e8cc4aa060d2917"
+  },
+  "model": {
+    "type": "sklearn Pipeline: ColumnTransformer + LogisticRegression",
+    "numeric_features": [
+      "Age",
+      "Family_Income",
+      "Study_Hours_per_Day",
+      "Attendance_Rate",
+      "Assignment_Delay_Days",
+      "Travel_Time_Minutes",
+      "Stress_Index",
+      "GPA",
+      "Semester_GPA",
+      "CGPA"
+    ],
+    "numeric_preprocessing": "median imputation, then StandardScaler",
+    "categorical_features": [
+      "Gender",
+      "Internet_Access",
+      "Part_Time_Job",
+      "Scholarship",
+      "Semester",
+      "Department",
+      "Parental_Education"
+    ],
+    "categorical_preprocessing": "most-frequent imputation, then OneHotEncoder(handle_unknown='ignore')",
+    "excluded_columns": [
+      "Student_ID"
+    ],
+    "classifier_params": {
+      "C": 1.0,
+      "class_weight": "balanced",
+      "max_iter": 1000,
+      "random_state": 42,
+      "solver": "lbfgs"
+    },
+    "encoded_feature_count": 31,
+    "intercept": -0.089318,
+    "coefficients_by_magnitude": [
+      {
+        "feature": "numerical__GPA",
+        "coefficient": -1.170468
+      },
+      {
+        "feature": "numerical__Stress_Index",
+        "coefficient": 0.305355
+      },
+      {
+        "feature": "numerical__Attendance_Rate",
+        "coefficient": -0.253203
+      },
+      {
+        "feature": "numerical__Assignment_Delay_Days",
+        "coefficient": 0.23597
+      },
+      {
+        "feature": "categorical__Internet_Access_Yes",
+        "coefficient": -0.201345
+      },
+      {
+        "feature": "categorical__Part_Time_Job_No",
+        "coefficient": -0.148994
+      },
+      {
+        "feature": "categorical__Semester_Year 1",
+        "coefficient": -0.136486
+      },
+      {
+        "feature": "categorical__Parental_Education_Master",
+        "coefficient": -0.134692
+      },
+      {
+        "feature": "numerical__Travel_Time_Minutes",
+        "coefficient": 0.128176
+      },
+      {
+        "feature": "categorical__Internet_Access_No",
+        "coefficient": 0.114427
+      },
+      {
+        "feature": "categorical__Department_CS",
+        "coefficient": -0.101095
+      },
+      {
+        "feature": "categorical__Department_Science",
+        "coefficient": -0.068737
+      },
+      {
+        "feature": "categorical__Gender_Male",
+        "coefficient": -0.067407
+      },
+      {
+        "feature": "categorical__Part_Time_Job_Yes",
+        "coefficient": 0.062076
+      },
+      {
+        "feature": "categorical__Department_Arts",
+        "coefficient": 0.055725
+      },
+      {
+        "feature": "categorical__Scholarship_Yes",
+        "coefficient": -0.049934
+      },
+      {
+        "feature": "numerical__Family_Income",
+        "coefficient": -0.047154
+      },
+      {
+        "feature": "categorical__Scholarship_No",
+        "coefficient": -0.036984
+      },
+      {
+        "feature": "categorical__Parental_Education_High School",
+        "coefficient": 0.031665
+      },
+      {
+        "feature": "numerical__Semester_GPA",
+        "coefficient": -0.029768
+      },
+      {
+        "feature": "categorical__Semester_Year 2",
+        "coefficient": 0.029593
+      },
+      {
+        "feature": "categorical__Department_Business",
+        "coefficient": 0.029288
+      },
+      {
+        "feature": "categorical__Semester_Year 3",
+        "coefficient": 0.028198
+      },
+      {
+        "feature": "numerical__Age",
+        "coefficient": 0.025002
+      },
+      {
+        "feature": "numerical__Study_Hours_per_Day",
+        "coefficient": -0.02406
+      },
+      {
+        "feature": "categorical__Parental_Education_PhD",
+        "coefficient": 0.02141
+      },
+      {
+        "feature": "categorical__Gender_Female",
+        "coefficient": -0.019511
+      },
+      {
+        "feature": "categorical__Semester_Year 4",
+        "coefficient": -0.008222
+      },
+      {
+        "feature": "categorical__Parental_Education_Bachelor",
+        "coefficient": -0.005302
+      },
+      {
+        "feature": "categorical__Department_Engineering",
+        "coefficient": -0.002099
+      },
+      {
+        "feature": "numerical__CGPA",
+        "coefficient": 0.001283
+      }
+    ],
+    "risk_levels": {
+      "Low": "probability < 0.4",
+      "Medium": "0.4 <= probability < 0.6",
+      "High": "probability >= 0.6"
+    }
+  },
+  "validation": {
+    "description": "Model refit on 80% of the training split and scored on the remaining 20% to choose the decision threshold.",
+    "fit_rows": 6400,
+    "validation_rows": 1600,
+    "threshold_table": [
+      {
+        "threshold": 0.2,
+        "accuracy": 0.5225,
+        "precision": 0.323931,
+        "recall": 0.944297,
+        "f1": 0.482385,
+        "flagged_students": 1099,
+        "flagged_share": 0.686875,
+        "confusion_matrix": {
+          "true_negative": 480,
+          "false_positive": 743,
+          "false_negative": 21,
+          "true_positive": 356
+        }
+      },
+      {
+        "threshold": 0.25,
+        "accuracy": 0.573125,
+        "precision": 0.347,
+        "recall": 0.920424,
+        "f1": 0.503994,
+        "flagged_students": 1000,
+        "flagged_share": 0.625,
+        "confusion_matrix": {
+          "true_negative": 570,
+          "false_positive": 653,
+          "false_negative": 30,
+          "true_positive": 347
+        }
+      },
+      {
+        "threshold": 0.3,
+        "accuracy": 0.60875,
+        "precision": 0.366273,
+        "recall": 0.904509,
+        "f1": 0.521407,
+        "flagged_students": 931,
+        "flagged_share": 0.581875,
+        "confusion_matrix": {
+          "true_negative": 633,
+          "false_positive": 590,
+          "false_negative": 36,
+          "true_positive": 341
+        }
+      },
+      {
+        "threshold": 0.35,
+        "accuracy": 0.655,
+        "precision": 0.395709,
+        "recall": 0.880637,
+        "f1": 0.546053,
+        "flagged_students": 839,
+        "flagged_share": 0.524375,
+        "confusion_matrix": {
+          "true_negative": 716,
+          "false_positive": 507,
+          "false_negative": 45,
+          "true_positive": 332
+        }
+      },
+      {
+        "threshold": 0.4,
+        "accuracy": 0.69,
+        "precision": 0.420561,
+        "recall": 0.835544,
+        "f1": 0.559503,
+        "flagged_students": 749,
+        "flagged_share": 0.468125,
+        "confusion_matrix": {
+          "true_negative": 789,
+          "false_positive": 434,
+          "false_negative": 62,
+          "true_positive": 315
+        }
+      },
+      {
+        "threshold": 0.45,
+        "accuracy": 0.721875,
+        "precision": 0.448795,
+        "recall": 0.790451,
+        "f1": 0.572526,
+        "flagged_students": 664,
+        "flagged_share": 0.415,
+        "confusion_matrix": {
+          "true_negative": 857,
+          "false_positive": 366,
+          "false_negative": 79,
+          "true_positive": 298
+        }
+      },
+      {
+        "threshold": 0.5,
+        "accuracy": 0.74875,
+        "precision": 0.478921,
+        "recall": 0.753316,
+        "f1": 0.585567,
+        "flagged_students": 593,
+        "flagged_share": 0.370625,
+        "confusion_matrix": {
+          "true_negative": 914,
+          "false_positive": 309,
+          "false_negative": 93,
+          "true_positive": 284
+        }
+      },
+      {
+        "threshold": 0.55,
+        "accuracy": 0.769375,
+        "precision": 0.507722,
+        "recall": 0.697613,
+        "f1": 0.587709,
+        "flagged_students": 518,
+        "flagged_share": 0.32375,
+        "confusion_matrix": {
+          "true_negative": 968,
+          "false_positive": 255,
+          "false_negative": 114,
+          "true_positive": 263
+        }
+      },
+      {
+        "threshold": 0.6,
+        "accuracy": 0.79125,
+        "precision": 0.547253,
+        "recall": 0.660477,
+        "f1": 0.598558,
+        "flagged_students": 455,
+        "flagged_share": 0.284375,
+        "confusion_matrix": {
+          "true_negative": 1017,
+          "false_positive": 206,
+          "false_negative": 128,
+          "true_positive": 249
+        }
+      },
+      {
+        "threshold": 0.65,
+        "accuracy": 0.8025,
+        "precision": 0.578005,
+        "recall": 0.599469,
+        "f1": 0.588542,
+        "flagged_students": 391,
+        "flagged_share": 0.244375,
+        "confusion_matrix": {
+          "true_negative": 1058,
+          "false_positive": 165,
+          "false_negative": 151,
+          "true_positive": 226
+        }
+      },
+      {
+        "threshold": 0.7,
+        "accuracy": 0.80125,
+        "precision": 0.588589,
+        "recall": 0.519894,
+        "f1": 0.552113,
+        "flagged_students": 333,
+        "flagged_share": 0.208125,
+        "confusion_matrix": {
+          "true_negative": 1086,
+          "false_positive": 137,
+          "false_negative": 181,
+          "true_positive": 196
+        }
+      },
+      {
+        "threshold": 0.75,
+        "accuracy": 0.8,
+        "precision": 0.608365,
+        "recall": 0.424403,
+        "f1": 0.5,
+        "flagged_students": 263,
+        "flagged_share": 0.164375,
+        "confusion_matrix": {
+          "true_negative": 1120,
+          "false_positive": 103,
+          "false_negative": 217,
+          "true_positive": 160
+        }
+      },
+      {
+        "threshold": 0.8,
+        "accuracy": 0.801875,
+        "precision": 0.65625,
+        "recall": 0.334218,
+        "f1": 0.442882,
+        "flagged_students": 192,
+        "flagged_share": 0.12,
+        "confusion_matrix": {
+          "true_negative": 1157,
+          "false_positive": 66,
+          "false_negative": 251,
+          "true_positive": 126
+        }
+      }
+    ],
+    "best_f1_threshold": 0.6,
+    "configured_high_risk_threshold": 0.6
+  },
+  "cross_validation_train_split": {
+    "folds": 5,
+    "roc_auc_per_fold": [
+      0.836353,
+      0.806466,
+      0.820767,
+      0.817815,
+      0.824435
+    ],
+    "roc_auc_mean": 0.821167,
+    "roc_auc_std": 0.009683
+  },
+  "test": {
+    "roc_auc": 0.820355,
+    "pr_auc_average_precision": 0.587813,
+    "brier_score": 0.174258,
+    "mean_predicted_probability": 0.418471,
+    "actual_dropout_rate": 0.2355,
+    "at_configured_threshold": {
+      "threshold": 0.6,
+      "accuracy": 0.7825,
+      "precision": 0.530822,
+      "recall": 0.658174,
+      "f1": 0.587678,
+      "flagged_students": 584,
+      "flagged_share": 0.292,
+      "confusion_matrix": {
+        "true_negative": 1255,
+        "false_positive": 274,
+        "false_negative": 161,
+        "true_positive": 310
+      }
+    },
+    "at_threshold_0_5": {
+      "threshold": 0.5,
+      "accuracy": 0.743,
+      "precision": 0.471673,
+      "recall": 0.760085,
+      "f1": 0.582114,
+      "flagged_students": 759,
+      "flagged_share": 0.3795,
+      "confusion_matrix": {
+        "true_negative": 1128,
+        "false_positive": 401,
+        "false_negative": 113,
+        "true_positive": 358
+      }
+    },
+    "risk_bands": {
+      "Low": {
+        "students": 1039,
+        "actual_dropouts": 79,
+        "observed_dropout_rate": 0.076035
+      },
+      "Medium": {
+        "students": 377,
+        "actual_dropouts": 82,
+        "observed_dropout_rate": 0.217507
+      },
+      "High": {
+        "students": 584,
+        "actual_dropouts": 310,
+        "observed_dropout_rate": 0.530822
+      }
+    },
+    "calibration_test": [
+      {
+        "bin": "0.0-0.1",
+        "students": 262,
+        "mean_predicted_probability": 0.064512,
+        "observed_dropout_rate": 0.026718
+      },
+      {
+        "bin": "0.1-0.2",
+        "students": 288,
+        "mean_predicted_probability": 0.144853,
+        "observed_dropout_rate": 0.065972
+      },
+      {
+        "bin": "0.2-0.3",
+        "students": 267,
+        "mean_predicted_probability": 0.247348,
+        "observed_dropout_rate": 0.067416
+      },
+      {
+        "bin": "0.3-0.4",
+        "students": 222,
+        "mean_predicted_probability": 0.347911,
+        "observed_dropout_rate": 0.157658
+      },
+      {
+        "bin": "0.4-0.5",
+        "students": 202,
+        "mean_predicted_probability": 0.448087,
+        "observed_dropout_rate": 0.168317
+      },
+      {
+        "bin": "0.5-0.6",
+        "students": 175,
+        "mean_predicted_probability": 0.550627,
+        "observed_dropout_rate": 0.274286
+      },
+      {
+        "bin": "0.6-0.7",
+        "students": 181,
+        "mean_predicted_probability": 0.652364,
+        "observed_dropout_rate": 0.331492
+      },
+      {
+        "bin": "0.7-0.8",
+        "students": 173,
+        "mean_predicted_probability": 0.747808,
+        "observed_dropout_rate": 0.526012
+      },
+      {
+        "bin": "0.8-0.9",
+        "students": 162,
+        "mean_predicted_probability": 0.848435,
+        "observed_dropout_rate": 0.648148
+      },
+      {
+        "bin": "0.9-1.0",
+        "students": 68,
+        "mean_predicted_probability": 0.93053,
+        "observed_dropout_rate": 0.794118
+      }
+    ]
+  },
+  "baselines_test": {
+    "majority_class_accuracy": 0.7645,
+    "gpa_only_logistic_regression_roc_auc": 0.801763
+  },
+  "comparison_with_saved_model": {
+    "reference_model": "ML/models/dropout_model.joblib",
+    "max_abs_probability_difference_on_test": 3.6415315207705135e-14,
+    "max_abs_coefficient_difference": 2.1094237467877974e-14,
+    "same_risk_level_for_all_test_students": true,
+    "tolerance": 1e-06,
+    "matches_reference": true
+  },
+  "artifacts": {
+    "candidate_model": "ML/models/candidate/dropout_model.joblib"
+  }
+}

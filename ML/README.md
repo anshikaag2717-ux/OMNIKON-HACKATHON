@@ -55,21 +55,40 @@ The final prediction threshold used by the system is **0.60**.
 
 ```text
 ML/
-├── api/
-│   └── main.py
+├── API/
+│   └── main.py               FastAPI application
+│
+├── DATA/
+│   ├── student_dropout_dataset.csv
+│   └── eda_summary.csv
+│
+├── docs/
+│   └── MODEL_CARD.md         dataset, preprocessing, model and evaluation details
 │
 ├── models/
-│   └── dropout_model.joblib
+│   └── dropout_model.joblib  the model the API uses
+│
+├── reports/
+│   └── evaluation_report.json  machine-readable metrics written by train.py
 │
 ├── src/
 │   ├── predict.py
-│   ├── explain_model.py
+│   ├── Explain_model.py
 │   ├── explain.py
-│   ├── recommendations.py
-│   └── student_risk.py
+│   ├── recommendation.py
+│   ├── student_risk.py
+│   └── test_*.py             manual example scripts
 │
-└── requirements.txt
+├── tests/                    automated tests (pytest)
+│
+├── train.py                  reproducible training script
+├── eda.ipynb                 exploratory data analysis
+├── training.ipynb            original training/model-comparison notebook
+├── requirements.txt          runtime dependencies (API + train.py)
+└── requirements-dev.txt      notebooks, plotting and tests
 ```
+
+File and folder names are case-sensitive on Linux and macOS (and in Python imports on every platform): use `API`, `DATA`, `Explain_model.py` and `recommendation.py` exactly as written.
 
 ### `src/predict.py`
 
@@ -80,7 +99,7 @@ Handles the actual prediction.
 * Returns dropout probability
 * Determines the risk level
 
-### `src/explain_model.py`
+### `src/Explain_model.py`
 
 Handles model explainability using the trained Logistic Regression model.
 
@@ -91,9 +110,9 @@ Handles model explainability using the trained Logistic Regression model.
 
 ### `src/explain.py`
 
-Contains higher-level explanation functionality used by the project.
+Contains an older, rule-based explanation (fixed cut-offs on GPA, stress, attendance and so on). It is **not used by the API**; `Explain_model.py` is.
 
-### `src/recommendations.py`
+### `src/recommendation.py`
 
 Generates recommendations based on the student's:
 
@@ -112,7 +131,7 @@ Examples include:
 
 Combines the prediction, explanation, and recommendation components into one complete student risk assessment.
 
-### `api/main.py`
+### `API/main.py`
 
 Contains the FastAPI application.
 
@@ -146,11 +165,13 @@ These missing values are handled by the preprocessing pipeline.
 
 Categorical features are also encoded during preprocessing.
 
+Every column, the target variable, the preprocessing steps and the model settings are documented in [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
+
 ---
 
 ## Model Development
 
-Three models were trained and compared:
+Three models were trained and compared in `training.ipynb`:
 
 * Logistic Regression
 * Random Forest
@@ -164,6 +185,25 @@ The final prediction system uses the trained model saved in:
 models/dropout_model.joblib
 ```
 
+### Re-training the model
+
+`train.py` rebuilds the Logistic Regression model exactly as the notebook did, with the same data split, and writes every evaluation number to `reports/evaluation_report.json`. From the project root:
+
+```bash
+python ML/train.py --require-match
+```
+
+The new model is saved to `ML/models/candidate/dropout_model.joblib`, **not** over the live model. The script compares it with `ML/models/dropout_model.joblib` and prints whether they match; `--require-match` makes it fail if they do not. Replacing the live model is a deliberate, manual step.
+
+### Running the tests
+
+```bash
+pip install -r ML/requirements-dev.txt
+python -m pytest ML/tests
+```
+
+The tests check that the data split is reproducible, that the saved model loads and matches a freshly trained one, and that `/predict` still returns the documented example result.
+
 ---
 
 ## API
@@ -175,7 +215,7 @@ The backend runs as a FastAPI application.
 From the project root:
 
 ```bash
-uvicorn ML.api.main:app --reload
+uvicorn ML.API.main:app --reload
 ```
 
 The API will run at:
@@ -296,24 +336,27 @@ Make sure you are in the project root directory and run:
 pip install -r ML/requirements.txt
 ```
 
-The `requirements.txt` file contains the dependencies required by the ML backend, including:
+There are two requirements files, both with exact (pinned) versions:
 
-* pandas
-* scikit-learn
-* joblib
-* FastAPI
-* Uvicorn
-* Pydantic
-* XGBoost, if required by the training notebook
+| File | Use it for | Contains |
+| ---- | ---------- | -------- |
+| `ML/requirements.txt` | running the API and `train.py` | scikit-learn, pandas, numpy, joblib, FastAPI, Uvicorn, Pydantic |
+| `ML/requirements-dev.txt` | notebooks, model comparison, tests | everything above + Jupyter, matplotlib, seaborn, XGBoost, SHAP, pytest, httpx |
+
+```bash
+pip install -r ML/requirements-dev.txt
+```
+
+The versions were verified with **Python 3.14**. `scikit-learn` must stay at the pinned version (1.9.0): the saved model file can only be loaded reliably by the version that created it.
 
 ---
 
 ## Running the Project
 
-After installing the dependencies:
+After installing the dependencies, from the project root:
 
 ```bash
-uvicorn ML.api.main:app --reload
+uvicorn ML.API.main:app --reload
 ```
 
 Then open the Swagger documentation:
@@ -341,8 +384,8 @@ FastAPI /predict
    ↓
 student_risk.py
    ├── predict.py
-   ├── explain_model.py
-   └── recommendations.py
+   ├── Explain_model.py
+   └── recommendation.py
    ↓
 JSON Response
    ↓

@@ -1,0 +1,13 @@
+# Everything in requirements.txt, plus tools for notebooks (eda.ipynb, training.ipynb),
+# model comparison (xgboost), explainability experiments (shap) and tests.
+
+-r requirements.txt
+
+jupyter==1.1.1
+matplotlib==3.11.1
+seaborn==0.13.2
+xgboost==3.4.1
+shap==0.52.0
+
+pytest==9.0.2
+httpx==0.28.1
