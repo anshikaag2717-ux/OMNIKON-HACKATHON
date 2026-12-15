@@ -5,3 +5,6 @@ __pycache__/
 
 # Models produced by train.py before they are verified and promoted
 models/candidate/
+
+# Local settings and credentials (see .env.example)
+.env

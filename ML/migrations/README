@@ -1,0 +1,7 @@
+Alembic migrations for the Student Root PostgreSQL database.
+
+Every schema change is a migration in versions/; the database is never built
+with Base.metadata.create_all(). See ML/README.md ("Database") for commands.
+
+New migration after changing API/db/models.py (review the generated file!):
+    alembic revision --autogenerate -m "describe the change"
