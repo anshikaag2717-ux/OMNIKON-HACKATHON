@@ -12,6 +12,7 @@ the same imputation, scaling and encoding as training.
 """
 
 import json
+import logging
 import math
 from functools import lru_cache
 from numbers import Real
@@ -21,6 +22,8 @@ import joblib
 import numpy as np
 import pandas as pd
 
+
+logger = logging.getLogger("student_root.model_service")
 
 ML_DIR = Path(__file__).resolve().parent.parent
 MODELS_DIR = ML_DIR / "models"
@@ -33,6 +36,10 @@ EVALUATION_REPORT_PATH = ML_DIR / "reports" / "evaluation_report.json"
 # Fields the original (v1) API required that the v2 model does not use. They
 # are still accepted so older clients keep working, but never reach the model.
 ACCEPTED_IGNORED_FIELDS = ("Gender", "Semester_GPA", "CGPA")
+
+_RISK_BANDS_KEYS = ("model_version", "method", "score_definition", "percentile_definition",
+                    "bands", "percentile_reference")
+_BAND_KEYS = ("name", "label", "top_share", "min_score", "suggested_action")
 
 _SUMMARY_METRICS = (
     "roc_auc", "pr_auc_average_precision", "brier_score", "log_loss",
@@ -75,7 +82,23 @@ class InvalidStudentData(ValueError):
 
 
 def _field_error(field, message, kind):
+    # Messages name the field and the rule, never the submitted value: values
+    # describe a student and may be returned to API clients or logged.
     return {"field": field, "message": message, "type": kind}
+
+
+class MetadataError(RuntimeError):
+    """feature_metadata.json is missing, unreadable or incomplete."""
+
+
+# Keys the service and the API request schema cannot work without.
+_REQUIRED_METADATA = {
+    "top": ("model_version", "model_inputs", "numeric_features", "categorical_features"),
+    "numeric": ("name", "label", "unit", "valid_range", "training_range", "training_mean",
+                "imputation_value", "missing_allowed"),
+    "categorical": ("name", "categories", "category_labels", "training_frequency",
+                    "imputation_value", "missing_allowed"),
+}
 
 
 # ============================================================
@@ -89,6 +112,12 @@ class Artifacts:
         self.model = model
         self.metadata = metadata
         self.risk_bands = risk_bands
+
+        missing = [k for k in _RISK_BANDS_KEYS if k not in risk_bands]
+        missing += [f"bands[{i}].{k}" for i, b in enumerate(risk_bands.get("bands") or [])
+                    for k in _BAND_KEYS if k not in b]
+        if missing or not risk_bands.get("bands"):
+            raise RuntimeError("risk_bands.json is incomplete (missing: " + (", ".join(missing) or "bands") + ").")
 
         self.inputs = list(metadata["model_inputs"])
         self.numeric = {f["name"]: f for f in metadata["numeric_features"]}
@@ -115,14 +144,50 @@ class Artifacts:
         return self.metadata["model_version"]
 
 
+def _metadata_problem(detail):
+    return MetadataError(
+        f"Model metadata file models/feature_metadata.json {detail}. It defines the model inputs "
+        "and the API request schema, so nothing can be validated or scored without it. Restore it "
+        "from the repository (git checkout -- ML/models/feature_metadata.json) or retrain with "
+        "ML/train.py --promote."
+    )
+
+
 @lru_cache(maxsize=1)
 def load_metadata():
     """
     feature_metadata.json only (no model). Cheap; used to build request
     schemas from the same definitions that validate_student() enforces.
+
+    Raises MetadataError, naming the file and what is wrong, if it is
+    missing, not valid JSON, or lacks a required key.
     """
 
-    return json.loads(METADATA_PATH.read_text(encoding="utf-8"))
+    try:
+        text = METADATA_PATH.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise _metadata_problem("is missing") from exc
+    except OSError as exc:
+        raise _metadata_problem(f"cannot be read ({type(exc).__name__})") from exc
+
+    try:
+        metadata = json.loads(text)
+    except ValueError as exc:
+        raise _metadata_problem(f"is not valid JSON ({exc})") from exc
+
+    if not isinstance(metadata, dict):
+        raise _metadata_problem("does not contain a JSON object")
+
+    missing = [k for k in _REQUIRED_METADATA["top"] if k not in metadata]
+    for kind in ("numeric", "categorical"):
+        for i, feature in enumerate(metadata.get(f"{kind}_features") or []):
+            name = feature.get("name", f"#{i}") if isinstance(feature, dict) else f"#{i}"
+            have = feature if isinstance(feature, dict) else {}
+            missing += [f"{kind}_features[{name}].{k}" for k in _REQUIRED_METADATA[kind] if k not in have]
+    if missing:
+        raise _metadata_problem("is incomplete (missing: " + ", ".join(missing) + ")")
+
+    return metadata
 
 
 @lru_cache(maxsize=1)
@@ -172,7 +237,7 @@ def validate_student(student_data, artifacts=None):
 
     if not isinstance(student_data, dict):
         raise InvalidStudentData([_field_error(
-            None, f"student data must be a dictionary, got {type(student_data).__name__}", "type_error"
+            None, f"Student data must be a dictionary.", "type_error"
         )])
 
     errors, warnings, imputed, row = [], [], [], {}
@@ -188,21 +253,21 @@ def validate_student(student_data, artifacts=None):
                     row[name] = np.nan
                     imputed.append(name)
                 else:
-                    errors.append(_field_error(name, f"{name} is required", "missing"))
+                    errors.append(_field_error(name, f"{name} is required.", "missing"))
                 continue
 
             if isinstance(value, bool) or not isinstance(value, Real):
-                errors.append(_field_error(name, f"{name} must be a number, got {value!r}", "type_error"))
+                errors.append(_field_error(name, f"{name} must be a number.", "type_error"))
                 continue
 
             value = float(value)
             if not math.isfinite(value):
-                errors.append(_field_error(name, f"{name} must be a finite number", "not_finite"))
+                errors.append(_field_error(name, f"{name} must be a finite number.", "not_finite"))
                 continue
 
             low, high = meta["valid_range"]
             if not low <= value <= high:
-                errors.append(_field_error(name, f"{name} must be between {low} and {high}, got {value:g}", "out_of_range"))
+                errors.append(_field_error(name, f"{name} must be between {low} and {high}.", "out_of_range"))
                 continue
 
             t_low, t_high = meta["training_range"]
@@ -224,12 +289,12 @@ def validate_student(student_data, artifacts=None):
                     row[name] = np.nan
                     imputed.append(name)
                 else:
-                    errors.append(_field_error(name, f"{name} is required", "missing"))
+                    errors.append(_field_error(name, f"{name} is required.", "missing"))
                 continue
 
             if not isinstance(value, str) or value not in meta["categories"]:
                 errors.append(_field_error(
-                    name, f"{name} must be one of {meta['categories']}, got {value!r}", "unknown_category"
+                    name, f"{name} must be one of: {', '.join(meta['categories'])}.", "unknown_category"
                 ))
                 continue
 
@@ -453,45 +518,60 @@ def explain_row(row, top_n=5, artifacts=None):
 # MODEL DESCRIPTION (for /model-info)
 # ============================================================
 
-def _pick(source, keys):
-    return {k: source[k] for k in keys if k in source}
+def _take(source, keys):
+    """Exactly these keys (KeyError if one is missing: an incomplete report is not shown in part)."""
+    return {k: source[k] for k in keys}
 
 
 @lru_cache(maxsize=1)
 def load_evaluation_summary():
     """
-    Selected, path-free figures from reports/evaluation_report.json, or None
-    if the report is missing or describes a different model version.
+    Selected, path-free figures from reports/evaluation_report.json.
     Copies recorded values only; nothing is recomputed here.
+
+    The report is optional context, not needed to score students: if it is
+    missing, unreadable, incomplete or describes a different model version,
+    this returns None (logged once, as the result is cached).
     """
 
-    if not EVALUATION_REPORT_PATH.exists():
+    try:
+        report = json.loads(EVALUATION_REPORT_PATH.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        logger.warning("Evaluation report not found; /model-info will return evaluation: null")
+        return None
+    except (OSError, ValueError) as exc:
+        logger.warning("Evaluation report unreadable (%s); /model-info will return evaluation: null",
+                       type(exc).__name__)
         return None
 
-    report = json.loads(EVALUATION_REPORT_PATH.read_text(encoding="utf-8"))
-    if report.get("model", {}).get("version") != load_metadata()["model_version"]:
+    try:
+        version = report["model"]["version"]
+        if version != load_metadata()["model_version"]:
+            logger.warning("Evaluation report is for model %s, not the live model; evaluation: null", version)
+            return None
+
+        test = report["test"]
+        bands = report["risk_bands"]
+        return {
+            "dataset_note": report["note"],
+            "generated_at_utc": report["generated_at_utc"],
+            "data": _take(report["data"], ("rows", "dropout_rate")),
+            "split": _take(report["split"], ("method", "test_size", "train_rows", "test_rows", "validation_method")),
+            "validation_out_of_fold": _take(report["validation_out_of_fold"], _SUMMARY_METRICS),
+            "test": _take(test["v2_current"], _SUMMARY_METRICS),
+            "test_baselines": {
+                name: _take(test[name], ("roc_auc", "brier_score"))
+                for name in ("v1_original", "gpa_only_baseline")
+            },
+            "risk_bands_on_test": bands["test"],
+            "flagged_high_or_medium_on_test": _take(
+                bands["test_flagged_high_or_medium"], ("flagged_share", "precision", "recall")
+            ),
+        }
+    except (KeyError, TypeError, AttributeError) as exc:
+        logger.warning("Evaluation report is incomplete (%s: %s); /model-info will return evaluation: null",
+                       type(exc).__name__, exc)
         return None
-
-    test = report["test"]
-    bands = report["risk_bands"]
-
-    return {
-        "dataset_note": report["note"],
-        "generated_at_utc": report["generated_at_utc"],
-        "data": _pick(report["data"], ("rows", "dropout_rate")),
-        "split": _pick(report["split"], ("method", "test_size", "train_rows", "test_rows", "validation_method")),
-        "validation_out_of_fold": _pick(report["validation_out_of_fold"], _SUMMARY_METRICS),
-        "test": _pick(test["v2_current"], _SUMMARY_METRICS),
-        "test_baselines": {
-            name: _pick(test[name], ("roc_auc", "brier_score"))
-            for name in ("v1_original", "gpa_only_baseline") if name in test
-        },
-        "risk_bands_on_test": bands.get("test"),
-        "flagged_high_or_medium_on_test": _pick(
-            bands.get("test_flagged_high_or_medium", {}),
-            ("flagged_share", "precision", "recall"),
-        ),
-    }
 
 
 def describe_model(artifacts=None):
@@ -539,7 +619,7 @@ def describe_model(artifacts=None):
             "score_definition": rb["score_definition"],
             "percentile_definition": rb["percentile_definition"],
             "bands": [
-                _pick(b, ("name", "label", "top_share", "min_score", "suggested_action"))
+                _take(b, _BAND_KEYS)
                 for b in artifacts.bands
             ],
         },

@@ -61,7 +61,8 @@ ML/
 ├── API/
 │   ├── main.py               FastAPI application (routes, errors, CORS)
 │   ├── schemas.py            request/response schemas (generated from feature metadata)
-│   └── config.py             settings from environment variables (CORS origins)
+│   ├── config.py             settings from environment variables (CORS origins, log level), logging setup
+│   └── model_state.py        keeps the loaded model; retries failed loads at most every 30 s
 │
 ├── DATA/
 │   ├── student_dropout_dataset.csv
@@ -228,7 +229,7 @@ pip install -r ML/requirements-dev.txt
 python -m pytest ML/tests
 ```
 
-The tests check reproducibility (data split, live model, archived original), that Gender is absent and has no effect, prediction consistency, calibration, risk bands, explanation directions, input validation, and the API: every endpoint, 422 responses for each kind of invalid input, Gender having no effect, the response schema, 500/503 handling without leaking internals, CORS, and that the model is loaded once and run once per request.
+The tests check reproducibility (data split, live model, archived original), that Gender is absent and has no effect, prediction consistency, calibration, risk bands, explanation directions, input validation, and the API: every endpoint, 422 responses for each kind of invalid input, Gender having no effect, the response schema, 500/503 handling without leaking internals, CORS, and that the model is loaded once and run once per request. `tests/test_api_reliability.py` covers startup without metadata, log format and duplicate-free logging, that error messages never contain submitted values, the 30-second retry and recovery after a model-loading failure (including concurrent requests), and the `/model-info` contract with missing or malformed evaluation reports.
 
 ---
 
@@ -241,6 +242,7 @@ The backend runs as a FastAPI application (`ML/API/`). It loads the model once a
 | Environment variable | Default | Meaning |
 | -------------------- | ------- | ------- |
 | `STUDENT_ROOT_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated browser origins allowed to call the API (CORS). The default is the local Vite dev server only. Setting the variable **replaces** the default list. `*` (any origin) works only if you set it explicitly; it is logged as a warning and should not be used in production. A malformed value (e.g. `localhost:5173` without `http://`) stops the server at startup. |
+| `STUDENT_ROOT_LOG_LEVEL` | `INFO` | Level for the application's own log messages: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. An unknown value stops the server at startup. Uvicorn's own messages (access log, startup banner) are controlled by Uvicorn, e.g. `--log-level`. |
 
 Only `GET` and `POST` with a `Content-Type` header are allowed cross-origin, and no cookies/credentials are used (there is no authentication yet).
 
@@ -262,14 +264,35 @@ uvicorn ML.API.main:app --reload
 
 The API runs at `http://127.0.0.1:8000`, with interactive documentation at `http://127.0.0.1:8000/docs`.
 
-If the model files cannot be loaded, the server still starts and logs the error; `GET /` then reports `"status": "unavailable"` and the other endpoints return HTTP 503 until the files are fixed.
+### When model files are missing or broken
+
+The four files the API reads behave differently, because they are needed at different times:
+
+| File | If missing, unreadable or incomplete |
+| ---- | ------------------------------------ |
+| `models/feature_metadata.json` | **The server does not start.** It defines the inputs, so the request schema is built from it when the API is imported. The log names the file and what is wrong, e.g. `CRITICAL student_root.api: Cannot start the API: Model metadata file models/feature_metadata.json is missing. ...` (or "is not valid JSON", or "is incomplete (missing: numeric_features[GPA].valid_range)"). |
+| `models/dropout_model.joblib`, `models/risk_bands.json` | **The server starts, but cannot predict.** `GET /` returns 503 with `"status": "unavailable"`; `/predict` and `/model-info` return 503 `model_unavailable`, with a `Retry-After` header. The failure is logged once, with its traceback. Loading is retried **at most every 30 seconds** (concurrent requests share one attempt), so restoring the file brings the API back without a restart; the recovery is logged. A model that does not match the metadata, or a `risk_bands.json` missing a required key, counts as broken in the same way. |
+| `reports/evaluation_report.json` | **Everything works**; `GET /model-info` returns `"evaluation": null` and a warning is logged once. The same happens if the report is incomplete, has values of the wrong type, or describes a different model version. A report is never shown in part. |
+
+### Logs
+
+The application writes one line per event to standard error, with timestamp, level and logger name, for example:
+
+```text
+2026-12-15T17:37:59+0530 INFO     student_root.api.model: Model artifacts loaded: model version 2.0.0
+2026-12-15T17:38:21+0530 ERROR    student_root.api.model: Model artifacts could not be loaded; prediction endpoints return 503. Retrying at most every 30 s.
+Traceback (most recent call last):
+  ...
+```
+
+Unexpected errors are logged with their full traceback (logger `student_root.api`); clients only ever receive the generic error body. Student input values are not written to the log. The application's loggers do not pass records on to the root logger, so each message appears once even if another log configuration is added.
 
 ### Endpoints
 
 | Method and path | Purpose | Responses |
 | --------------- | ------- | --------- |
 | `GET /` | Health check: is the API up, is the model loaded, which version | 200, or 503 if the model is not loaded |
-| `GET /model-info` | Model version, every input with its valid range/categories and whether it is required, ignored fields, risk-band definitions and cut-offs, and the evaluation figures recorded in `reports/evaluation_report.json` (test ROC-AUC, Brier score, band dropout rates, baselines) | 200, 503 |
+| `GET /model-info` | Model version, every input with its valid range/categories and whether it is required, ignored fields, risk-band definitions and cut-offs, and the evaluation figures recorded in `reports/evaluation_report.json` (test ROC-AUC, Brier score, band dropout rates, baselines; `null` if the report is unavailable). The exact structure is the `ModelInfoResponse` schema at `/docs` | 200, 503 |
 | `POST /predict` | Risk assessment for one student | 200, 422, 500, 503 |
 
 `GET /` response:
@@ -319,6 +342,10 @@ Every problem in a request is reported at once, with HTTP 422 and one entry per 
   ]
 }
 ```
+
+Validation messages name the field and the rule (e.g. `GPA must be between 0 and 4.`), never the value that was sent.
+
+When the model is unavailable, `/predict` returns 503 before the request body is checked, so even an invalid request gets 503 until the model is back.
 
 Unexpected server errors return HTTP 500 with `{"error": "internal_error", "message": "An unexpected error occurred.", "detail": []}`. The details and stack trace go to the server log only.
 

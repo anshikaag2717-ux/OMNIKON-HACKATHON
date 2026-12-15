@@ -9,6 +9,7 @@ Start from the repository root:
 """
 
 import logging
+import math
 import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -17,6 +18,7 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError
 
 
 # ============================================================
@@ -30,53 +32,72 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 import model_service  # noqa: E402
-from model_service import InvalidStudentData  # noqa: E402
+from model_service import InvalidStudentData, MetadataError  # noqa: E402
 from student_risk import assess_student  # noqa: E402
 
-from .config import API_VERSION, cors_origins  # noqa: E402
-from .schemas import (  # noqa: E402
-    ErrorResponse,
-    HealthResponse,
-    PredictionResponse,
-    StudentData,
-)
+from .config import API_VERSION, configure_logging, cors_origins  # noqa: E402
+from .model_state import ModelProvider  # noqa: E402
 
-
+# Before anything else logs, so every application message is formatted.
+configure_logging()
 logger = logging.getLogger("student_root.api")
+
+try:
+    # The request schema is generated from feature_metadata.json at import,
+    # so the API cannot start without that file (unlike the model file, see
+    # ModelProvider).
+    from .schemas import (  # noqa: E402
+        ErrorResponse,
+        EvaluationSummary,
+        HealthResponse,
+        ModelInfoResponse,
+        PredictionResponse,
+        StudentData,
+    )
+except MetadataError as exc:
+    logger.critical("Cannot start the API: %s", exc)
+    raise
 
 
 class ModelUnavailable(Exception):
-    """The model artifacts could not be loaded."""
+    """The model artifacts are not loaded (yet, or after a failure)."""
+
+    def __init__(self, retry_after):
+        super().__init__()
+        self.retry_after = retry_after
+
+
+# load_artifacts is looked up at call time (not bound here) so that tests can
+# substitute it; ModelProvider adds the retry limit and logging.
+model_provider = ModelProvider(loader=lambda: model_service.load_artifacts())
 
 
 # ============================================================
 # MODEL LOADING (once per process)
 # ============================================================
 
+def _retry_after():
+    return str(max(1, math.ceil(model_provider.seconds_until_retry())))
+
+
 def get_artifacts():
     """
-    Dependency: the loaded model artifacts.
-
-    load_artifacts() is cached, so the model is read from disk once per
-    process (at startup, see lifespan). If loading failed, each request
-    retries and gets a 503 until the artifacts are fixed.
+    Dependency: the loaded model artifacts, loaded once per process (at
+    startup, see lifespan). While they are unavailable, raises
+    ModelUnavailable (HTTP 503); ModelProvider retries at most every 30 s.
     """
 
-    try:
-        return model_service.load_artifacts()
-    except Exception as exc:
-        logger.exception("Model artifacts could not be loaded")
-        raise ModelUnavailable() from exc
+    artifacts = model_provider.get()
+    if artifacts is None:
+        raise ModelUnavailable(_retry_after())
+    return artifacts
 
 
 @asynccontextmanager
 async def lifespan(app):
-    try:
-        artifacts = model_service.load_artifacts()
-        logger.info("Loaded model version %s", artifacts.version)
-    except Exception:
-        # Start anyway so that / reports the problem; prediction routes return 503.
-        logger.exception("Model artifacts could not be loaded at startup")
+    # Start even if this fails, so that / reports the problem; the failure
+    # itself is logged by ModelProvider.
+    model_provider.get()
     yield
 
 
@@ -149,7 +170,9 @@ async def invalid_student_data(request: Request, exc: InvalidStudentData):
 
 @app.exception_handler(ModelUnavailable)
 async def model_unavailable(request: Request, exc: ModelUnavailable):
-    return _error(503, "model_unavailable", "The prediction model is not available. Try again later.")
+    response = _error(503, "model_unavailable", "The prediction model is not available. Try again later.")
+    response.headers["Retry-After"] = exc.retry_after
+    return response
 
 
 @app.middleware("http")
@@ -181,23 +204,43 @@ def root():
     """Health check: is the API up and is the model loaded?"""
 
     body = {"message": "Student Dropout Risk API is running", "api_version": API_VERSION}
-    try:
-        artifacts = model_service.load_artifacts()
-    except Exception:
-        logger.exception("Health check: model artifacts could not be loaded")
+    artifacts = model_provider.get()
+    if artifacts is None:
         return JSONResponse(
             status_code=503,
             content={**body, "status": "unavailable", "model_loaded": False, "model_version": None},
+            headers={"Retry-After": _retry_after()},
         )
 
     return {**body, "status": "healthy", "model_loaded": True, "model_version": artifacts.version}
 
 
-@app.get("/model-info", responses=ERROR_RESPONSES)
+_evaluation_warning_logged = False
+
+
+def _checked_evaluation(evaluation):
+    """The optional evaluation summary if it matches its schema, otherwise None (logged)."""
+
+    if evaluation is None:
+        return None
+    try:
+        EvaluationSummary.model_validate(evaluation)
+    except ValidationError as exc:
+        global _evaluation_warning_logged
+        if not _evaluation_warning_logged:  # the summary is cached, so the problem cannot change
+            _evaluation_warning_logged = True
+            logger.warning("Evaluation report does not match the expected structure (%d problem(s)); "
+                           "/model-info returns evaluation: null", exc.error_count())
+        return None
+    return evaluation
+
+
+@app.get("/model-info", response_model=ModelInfoResponse, responses=ERROR_RESPONSES)
 def model_info(artifacts=Depends(get_artifacts)):
     """Model version, inputs and valid values, risk-band definitions and recorded evaluation figures."""
 
-    return model_service.describe_model(artifacts)
+    info = model_service.describe_model(artifacts)
+    return {**info, "evaluation": _checked_evaluation(info["evaluation"])}
 
 
 @app.post("/predict", response_model=PredictionResponse, responses=ERROR_RESPONSES)

@@ -183,3 +183,124 @@ class ErrorResponse(BaseModel):
     error: Literal["invalid_input", "model_unavailable", "internal_error"]
     message: str
     detail: list[ErrorDetail] = []
+
+
+# ============================================================
+# GET /model-info
+# ============================================================
+
+class NumericInput(_Strict):
+    name: str
+    label: str
+    unit: str
+    valid_range: tuple[float, float] = Field(description="Values outside this range are rejected (422).")
+    training_range: tuple[float, float] = Field(
+        description="Range seen in training; values outside it are scored with a warning."
+    )
+    required: bool
+    imputed_with: Optional[float] = Field(description="Value used when the input is omitted (null if required).")
+
+
+class CategoricalInput(_Strict):
+    name: str
+    categories: list[str] = Field(description="Accepted values (exact spelling).")
+    category_labels: dict[str, str] = Field(description="Advisor-facing label for each category.")
+    required: bool
+    imputed_with: Optional[str] = Field(description="Value used when the input is omitted (null if required).")
+
+
+class ModelInputs(_Strict):
+    numeric: list[NumericInput]
+    categorical: list[CategoricalInput]
+
+
+class IgnoredField(_Strict):
+    name: str
+    reason: str
+
+
+class RiskBandDefinition(_Strict):
+    name: Literal["High", "Medium", "Low"]
+    label: str
+    top_share: float = Field(description="Cumulative share of reference students at or above this band.")
+    min_score: float = Field(description="Lowest risk_probability in this band.")
+    suggested_action: str
+
+
+class RiskBands(_Strict):
+    method: str
+    score_definition: str
+    percentile_definition: str
+    bands: list[RiskBandDefinition] = Field(description="Ordered from highest to lowest risk.")
+
+
+class Metrics(_Strict):
+    roc_auc: float
+    pr_auc_average_precision: float
+    brier_score: float
+    log_loss: float
+    expected_calibration_error_10_bins: float
+
+
+class BaselineMetrics(_Strict):
+    roc_auc: float
+    brier_score: float
+
+
+class BandOutcome(_Strict):
+    students: int
+    share: float
+    actual_dropouts: int
+    observed_dropout_rate: float
+    share_of_all_dropouts: float
+
+
+class FlaggedOutcome(_Strict):
+    flagged_share: float
+    precision: float
+    recall: float
+
+
+class DataSummary(_Strict):
+    rows: int
+    dropout_rate: float
+
+
+class SplitSummary(_Strict):
+    method: str
+    test_size: float
+    train_rows: int
+    test_rows: int
+    validation_method: str
+
+
+class EvaluationSummary(_Strict):
+    """Figures copied from reports/evaluation_report.json (benchmark dataset only)."""
+
+    dataset_note: str
+    generated_at_utc: str
+    data: DataSummary
+    split: SplitSummary
+    validation_out_of_fold: Metrics
+    test: Metrics = Field(description="Live model on the held-out test split.")
+    test_baselines: dict[str, BaselineMetrics] = Field(
+        description="v1_original (the original model) and gpa_only_baseline on the same test split."
+    )
+    risk_bands_on_test: dict[str, BandOutcome]
+    flagged_high_or_medium_on_test: FlaggedOutcome
+
+
+class ModelInfoResponse(_Strict):
+    model_version: str
+    description: Optional[str]
+    model_type: str
+    inputs: ModelInputs
+    ignored_fields: list[IgnoredField] = Field(description="Accepted in requests but never used by the model.")
+    risk_bands: RiskBands
+    explanation_method: Optional[str]
+    interpretation_note: str
+    explanation_note: str
+    evaluation: Optional[EvaluationSummary] = Field(
+        description="Recorded evaluation figures, or null if the evaluation report is missing, "
+                    "incomplete or for a different model version."
+    )

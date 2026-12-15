@@ -7,6 +7,7 @@ Run from the repository root:
 """
 
 import json
+import logging
 
 import pytest
 from fastapi.testclient import TestClient
@@ -15,6 +16,7 @@ import model_service
 import train
 from API import config
 from API import main as api
+from API.model_state import ModelProvider
 from API.schemas import EXAMPLE_REQUEST, StudentData
 from model_service import InvalidStudentData, load_artifacts, load_metadata, validate_student
 from student_risk import assess_student
@@ -40,6 +42,14 @@ RESPONSE_KEYS = {
 FACTOR_KEYS = {"factor", "feature", "effect", "direction", "importance", "contribution", "detail"}
 RECOMMENDATION_KEYS = {"type", "factor", "title", "description", "priority"}
 ERROR_KEYS = {"error", "message", "detail"}
+
+
+@pytest.fixture(autouse=True)
+def app_logs_reach_caplog(monkeypatch):
+    # In production the "student_root" logger does not propagate (its own
+    # handler prevents duplicate entries). pytest's caplog listens on the root
+    # logger, so tests let records propagate.
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
 
 
 @pytest.fixture(scope="module")
@@ -347,7 +357,10 @@ def test_unexpected_error_is_500_without_details(unsafe_client, monkeypatch, cap
     assert "secret" not in response.text and "Traceback" not in response.text
     # Still a CORS response, so the browser shows the error instead of a CORS failure.
     assert response.headers["access-control-allow-origin"] == "http://localhost:5173"
-    # Logged on the server.
+    # Logged on the server, once, with the traceback.
+    records = [r for r in caplog.records if r.getMessage() == "Unhandled error on POST /predict"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR and records[0].exc_info is not None
     assert "internal detail" in caplog.text
 
 
@@ -363,7 +376,7 @@ def test_model_load_failure_returns_503(unsafe_client, monkeypatch):
     def fail():
         raise FileNotFoundError("C:\\models\\dropout_model.joblib")
 
-    monkeypatch.setattr(model_service, "load_artifacts", fail)
+    monkeypatch.setattr(api, "model_provider", ModelProvider(loader=fail))
 
     health = unsafe_client.get("/")
     assert health.status_code == 503
