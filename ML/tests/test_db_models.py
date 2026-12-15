@@ -274,14 +274,24 @@ def test_no_credentials_in_alembic_ini():
     assert not re.search(r"^\s*sqlalchemy\.url\s*=", text, flags=re.M)
 
 
-def test_importing_the_db_layer_does_not_connect(monkeypatch):
-    # The prediction API must keep working with no database configured.
-    monkeypatch.delenv("DATABASE_URL", raising=False)
-    database.dispose_engine()
-    with mock.patch.object(database, "create_engine") as create:
-        import importlib
-        importlib.reload(database)
-        create.assert_not_called()
+def test_importing_the_db_layer_does_not_connect():
+    # The prediction API must keep working with no database configured. Checked
+    # in a fresh interpreter (reloading the module here would replace its
+    # exception classes for every later test).
+    import os
+    import subprocess
+    import sys
+    script = (
+        "import sys; sys.path[:0] = [sys.argv[1], sys.argv[1] + '/src'];"
+        "import API.db.database as d, API.db.models, API.main;"
+        "print(d.get_engine.cache_info().currsize)"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("DATABASE_URL",)}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    result = subprocess.run([sys.executable, "-c", script, str(ML_DIR)], capture_output=True, text=True,
+                            timeout=120, env=env, cwd=str(ML_DIR / "tests"))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines()[-1] == "0"     # no engine created
 
 
 # ------------------------------------------------------------

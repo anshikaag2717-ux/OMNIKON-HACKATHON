@@ -19,6 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from sqlalchemy.exc import InterfaceError, OperationalError
 
 
 # ============================================================
@@ -36,6 +37,8 @@ from model_service import InvalidStudentData, MetadataError  # noqa: E402
 from student_risk import assess_student  # noqa: E402
 
 from .config import API_VERSION, configure_logging, cors_origins  # noqa: E402
+from .db import database  # noqa: E402
+from .db.students import DuplicateStudentCode, StudentHasHistory, StudentNotFound  # noqa: E402
 from .model_state import ModelProvider  # noqa: E402
 
 # Before anything else logs, so every application message is formatted.
@@ -54,6 +57,7 @@ try:
         PredictionResponse,
         StudentData,
     )
+    from .students import router as students_router  # noqa: E402  (uses the same schemas)
 except MetadataError as exc:
     logger.critical("Cannot start the API: %s", exc)
     raise
@@ -99,6 +103,7 @@ async def lifespan(app):
     # itself is logged by ModelProvider.
     model_provider.get()
     yield
+    database.dispose_engine()     # close pooled database connections (no-op if never used)
 
 
 # ============================================================
@@ -135,14 +140,16 @@ def _error(status, error, message, detail=()):
 
 def _field_name(loc):
     parts = [str(p) for p in loc]
-    if parts and parts[0] == "body":
+    if parts and parts[0] in ("body", "path", "query"):
         parts = parts[1:]
     return ".".join(parts) or None
 
 
-def _message(err):
+def _message(err, path):
     if err["type"] == "extra_forbidden":
-        return "Unknown field: not an input of this API (see GET /model-info for accepted fields)."
+        if path.startswith("/predict"):
+            return "Unknown field: not an input of this API (see GET /model-info for accepted fields)."
+        return "Unknown field: not accepted by this endpoint (see /docs for accepted fields)."
     if err["type"] == "missing":
         return "Field required."
     return err["msg"] + "."
@@ -154,7 +161,7 @@ async def request_validation_error(request: Request, exc: RequestValidationError
     detail = [
         {"field": None, "message": "The request body is not valid JSON.", "type": err["type"]}
         if err["type"] == "json_invalid"
-        else {"field": _field_name(err["loc"]), "message": _message(err), "type": err["type"]}
+        else {"field": _field_name(err["loc"]), "message": _message(err, request.url.path), "type": err["type"]}
         for err in exc.errors()
     ]
     return _error(422, "invalid_input", f"The request has {len(detail)} invalid field(s).", detail)
@@ -175,6 +182,43 @@ async def model_unavailable(request: Request, exc: ModelUnavailable):
     return response
 
 
+@app.exception_handler(StudentNotFound)
+async def student_not_found(request: Request, exc: StudentNotFound):
+    return _error(404, "not_found", "Student not found.",
+                  [{"field": "student_id", "message": "No student has this id.", "type": "not_found"}])
+
+
+@app.exception_handler(DuplicateStudentCode)
+async def duplicate_student_code(request: Request, exc: DuplicateStudentCode):
+    return _error(409, "conflict", "A student with this student_code already exists.",
+                  [{"field": "student_code", "message": "Already used by another student.", "type": "duplicate"}])
+
+
+@app.exception_handler(StudentHasHistory)
+async def student_has_history(request: Request, exc: StudentHasHistory):
+    return _error(
+        409, "conflict",
+        f"The student has {exc.assessments} risk assessment(s) and {exc.interventions} intervention(s). "
+        "Deleting the student would delete that history, so the request was refused.",
+        [{"field": "student_id", "message": "Student has related records.", "type": "has_history"}],
+    )
+
+
+@app.exception_handler(database.DatabaseConfigError)
+async def database_not_configured(request: Request, exc: database.DatabaseConfigError):
+    logger.error("Database not configured: %s", exc)
+    return _error(503, "database_unavailable", "The database is not available. Try again later.")
+
+
+@app.exception_handler(OperationalError)
+@app.exception_handler(InterfaceError)
+async def database_unreachable(request: Request, exc):
+    # The driver message may contain host names; it goes to the log only.
+    logger.error("Database error on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__,
+                 exc_info=exc)
+    return _error(503, "database_unavailable", "The database is not available. Try again later.")
+
+
 @app.middleware("http")
 async def unexpected_errors(request: Request, call_next):
     # Registered before CORS, so CORS stays the outer layer and even a 500
@@ -189,7 +233,7 @@ async def unexpected_errors(request: Request, call_next):
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins(),
-    allow_methods=["GET", "POST"],
+    allow_methods=["GET", "POST", "PATCH", "DELETE"],
     allow_headers=["Content-Type"],
     allow_credentials=False,
 )
@@ -248,3 +292,6 @@ def predict_student(student: StudentData, artifacts=Depends(get_artifacts)):
     """Risk estimate, relative percentile, risk band, contributing factors and recommendations."""
 
     return assess_student(student.model_dump())
+
+
+app.include_router(students_router)

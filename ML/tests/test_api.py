@@ -419,10 +419,17 @@ def test_cors_rejects_other_origins(client):
 
 
 def test_cors_only_needed_methods(client):
-    preflight = client.options("/predict", headers={
-        "Origin": "http://localhost:5173", "Access-Control-Request-Method": "DELETE",
-    })
-    assert preflight.status_code == 400
+    # GET/POST for prediction; PATCH/DELETE for the student endpoints (M3). Nothing else.
+    for method in ("GET", "POST", "PATCH", "DELETE"):
+        allowed = client.options("/students", headers={
+            "Origin": "http://localhost:5173", "Access-Control-Request-Method": method,
+        })
+        assert allowed.status_code == 200, method
+    for method in ("PUT", "TRACE"):
+        refused = client.options("/predict", headers={
+            "Origin": "http://localhost:5173", "Access-Control-Request-Method": method,
+        })
+        assert refused.status_code == 400, method
 
 
 def test_cors_default_is_local_only_and_never_wildcard():

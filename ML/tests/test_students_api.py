@@ -1,0 +1,221 @@
+"""
+Student endpoint checks that need NO database server (M3 Stage 2): request
+validation (422), UUID validation, unknown fields, database-unavailable
+handling (503) and the API contract. A stub session makes sure invalid
+requests never reach the database.
+
+Behaviour against real PostgreSQL: test_students_postgres.py.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+from API import main as api
+from API.db import database
+from API.db.database import get_db
+from API.schemas import SEMESTERS, STUDENT_EXAMPLE
+
+
+VALID = dict(STUDENT_EXAMPLE)
+ID = "3f1c3c4e-8f0e-4c55-9b38-6a1e7f6c2d11"
+ERROR_KEYS = {"error", "message", "detail"}
+
+
+class UnusedSession:
+    """Fails the test if a route touches the database."""
+
+    def __getattr__(self, name):
+        raise AssertionError(f"database used for an invalid request (session.{name})")
+
+
+@pytest.fixture
+def client():
+    def stub_db():
+        yield UnusedSession()
+
+    api.app.dependency_overrides[get_db] = stub_db
+    try:
+        with TestClient(api.app, raise_server_exceptions=False) as c:
+            yield c
+    finally:
+        api.app.dependency_overrides.pop(get_db, None)
+
+
+def body(**changes):
+    data = {**VALID, **changes}
+    return {k: v for k, v in data.items() if v is not ...}
+
+
+def assert_422(response, field, error_type=None):
+    assert response.status_code == 422, response.text
+    payload = response.json()
+    assert set(payload) == ERROR_KEYS and payload["error"] == "invalid_input"
+    details = {d["field"]: d for d in payload["detail"]}
+    assert field in details, payload
+    if error_type:
+        assert details[field]["type"] == error_type, details[field]
+    return payload
+
+
+# ------------------------------------------------------------
+# POST /students validation
+# ------------------------------------------------------------
+
+@pytest.mark.parametrize("field", ["student_code", "name", "department", "semester", "enrollment_year"])
+def test_create_requires_every_field(client, field):
+    assert_422(client.post("/students", json=body(**{field: ...})), field, "missing")
+
+
+@pytest.mark.parametrize("field", ["student_code", "name", "department"])
+@pytest.mark.parametrize("value", ["", "   ", "\t\n"])
+def test_text_fields_must_not_be_blank_after_trimming(client, field, value):
+    assert_422(client.post("/students", json=body(**{field: value})), field, "string_too_short")
+
+
+@pytest.mark.parametrize("field,limit", [("student_code", 50), ("name", 200), ("department", 100)])
+def test_text_length_limits_match_the_database(client, field, limit):
+    assert_422(client.post("/students", json=body(**{field: "x" * (limit + 1)})), field, "string_too_long")
+
+
+@pytest.mark.parametrize("field,value", [
+    ("student_code", 12345), ("name", ["A"]), ("department", True), ("semester", 2),
+])
+def test_text_fields_must_be_strings(client, field, value):
+    assert_422(client.post("/students", json=body(**{field: value})), field)
+
+
+@pytest.mark.parametrize("value", ["Year 5", "year 2", "2", "Semester 3", ""])
+def test_semester_must_be_a_model_category(client, value):
+    payload = assert_422(client.post("/students", json=body(semester=value)), "semester", "literal_error")
+    message = next(d["message"] for d in payload["detail"] if d["field"] == "semester")
+    assert all(s in message for s in SEMESTERS)
+
+
+def test_semesters_come_from_the_model_metadata():
+    assert SEMESTERS == ("Year 1", "Year 2", "Year 3", "Year 4")
+
+
+@pytest.mark.parametrize("value,error_type", [
+    (1899, "greater_than_equal"), (2101, "less_than_equal"),
+    ("2024", "int_type"), (2024.5, "int_type"), (True, "int_type"),
+])
+def test_enrollment_year_matches_the_database_constraint(client, value, error_type):
+    assert_422(client.post("/students", json=body(enrollment_year=value)), "enrollment_year", error_type)
+
+
+@pytest.mark.parametrize("extra", [{"gender": "F"}, {"Gender": "Male"}, {"id": ID}, {"created_at": "2026-01-01"},
+                                   {"Student_Code": "X"}])
+def test_unknown_fields_rejected(client, extra):
+    response = client.post("/students", json={**VALID, **extra})
+    (field,) = extra
+    payload = assert_422(response, field, "extra_forbidden")
+    assert "/docs" in payload["detail"][0]["message"]
+
+
+def test_errors_do_not_echo_values(client):
+    response = client.post("/students", json=body(name="", student_code="Secret-Code-" + "x" * 60))
+    assert "Secret-Code" not in response.text
+
+
+# ------------------------------------------------------------
+# PATCH /students/{id} validation
+# ------------------------------------------------------------
+
+def test_patch_needs_at_least_one_field(client):
+    response = client.patch(f"/students/{ID}", json={})
+    assert response.status_code == 422
+    assert "at least one field" in response.json()["detail"][0]["message"].lower()
+
+
+@pytest.mark.parametrize("field", ["student_code", "name", "department", "semester", "enrollment_year"])
+def test_patch_rejects_null(client, field):
+    assert_422(client.patch(f"/students/{ID}", json={field: None}), field)
+
+
+@pytest.mark.parametrize("changes,field", [
+    ({"name": "  "}, "name"), ({"semester": "Year 9"}, "semester"),
+    ({"enrollment_year": 3000}, "enrollment_year"), ({"gender": "M"}, "gender"),
+])
+def test_patch_validates_like_create(client, changes, field):
+    assert_422(client.patch(f"/students/{ID}", json=changes), field)
+
+
+# ------------------------------------------------------------
+# UUIDs and query parameters
+# ------------------------------------------------------------
+
+@pytest.mark.parametrize("bad_id", ["123", "not-a-uuid", "3f1c3c4e-8f0e-4c55-9b38-6a1e7f6c2d1", "%20"])
+@pytest.mark.parametrize("method", ["get", "patch", "delete"])
+def test_invalid_uuid_is_422(client, method, bad_id):
+    kwargs = {"json": {"name": "X"}} if method == "patch" else {}
+    response = getattr(client, method)(f"/students/{bad_id}", **kwargs)
+    assert_422(response, "student_id", "uuid_parsing")
+
+
+@pytest.mark.parametrize("query,field", [
+    ("limit=0", "limit"), ("limit=201", "limit"), ("limit=abc", "limit"), ("offset=-1", "offset"),
+    ("semester=Year%205", "semester"), ("department=", "department"), ("sort=name", "sort"),
+])
+def test_invalid_list_parameters_are_422(client, query, field):
+    assert_422(client.get(f"/students?{query}"), field)
+
+
+# ------------------------------------------------------------
+# Database not available
+# ------------------------------------------------------------
+
+@pytest.fixture
+def real_db_dependency(monkeypatch):
+    api.app.dependency_overrides.pop(get_db, None)
+    monkeypatch.setattr(database, "ENV_FILE", database.ML_DIR / "nonexistent.env")
+    database.dispose_engine()
+    yield
+    database.dispose_engine()
+
+
+def test_database_not_configured_is_503(real_db_dependency, monkeypatch, caplog):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        response = c.get("/students")
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "database_unavailable",
+                               "message": "The database is not available. Try again later.", "detail": []}
+
+
+def test_database_unreachable_is_503_without_details(real_db_dependency, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql+psycopg://user:hunter2@127.0.0.1:5999/student_root_dev")
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        response = c.post("/students", json=VALID)
+
+    assert response.status_code == 503 and response.json()["error"] == "database_unavailable"
+    for leak in ("hunter2", "5999", "127.0.0.1", "psycopg", "Traceback"):
+        assert leak not in response.text
+
+
+def test_prediction_works_without_a_database(real_db_dependency, monkeypatch):
+    from API.schemas import EXAMPLE_REQUEST
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with TestClient(api.app) as c:
+        assert c.post("/predict", json=EXAMPLE_REQUEST).status_code == 200
+
+
+# ------------------------------------------------------------
+# Contract
+# ------------------------------------------------------------
+
+def test_openapi_documents_student_endpoints(client):
+    spec = client.get("/openapi.json").json()
+    paths = spec["paths"]
+    assert set(paths["/students"]) == {"get", "post"}
+    assert set(paths["/students/{student_id}"]) == {"get", "patch", "delete"}
+    assert "409" in paths["/students"]["post"]["responses"]
+    assert "404" in paths["/students/{student_id}"]["get"]["responses"]
+    assert spec["components"]["schemas"]["StudentCreate"]["additionalProperties"] is False
+
+
+def test_predict_unknown_field_message_unchanged(client):
+    from API.schemas import EXAMPLE_REQUEST
+    response = client.post("/predict", json={**EXAMPLE_REQUEST, "Typo": 1})
+    assert response.json()["detail"][0]["message"] == \
+        "Unknown field: not an input of this API (see GET /model-info for accepted fields)."

@@ -45,6 +45,7 @@ from .base import Base
 RISK_LEVELS = ("High", "Medium", "Low")
 INTERVENTION_STATUSES = ("planned", "in_progress", "completed", "cancelled")
 INTERVENTION_PRIORITIES = ("Critical", "High", "Medium", "Low")   # as produced by recommendation.py
+ENROLLMENT_YEAR_RANGE = (1900, 2100)
 
 
 def _in(column, values):
@@ -91,7 +92,8 @@ class Student(Base):
         CheckConstraint("length(btrim(name)) > 0", name="name_not_blank"),
         CheckConstraint("length(btrim(department)) > 0", name="department_not_blank"),
         CheckConstraint("length(btrim(semester)) > 0", name="semester_not_blank"),
-        CheckConstraint("enrollment_year BETWEEN 1900 AND 2100", name="enrollment_year_range"),
+        CheckConstraint(f"enrollment_year BETWEEN {ENROLLMENT_YEAR_RANGE[0]} AND {ENROLLMENT_YEAR_RANGE[1]}",
+                        name="enrollment_year_range"),
     )
 
     def __repr__(self):

@@ -22,45 +22,28 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from alembic import command
 from alembic.autogenerate import compare_metadata
-from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, select, text
-from sqlalchemy.exc import IntegrityError, OperationalError
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
 
 from API.db import Base, Intervention, RiskAssessment, Student
 from API.db import database
 from API.db.schemas import InterventionRead, RiskAssessmentRead, StudentRead
 
-from conftest import ML_DIR
+import pg_support
 
 
 pytestmark = pytest.mark.postgres
 
-_RAW_URL = database.get_setting(database.TEST_DATABASE_URL_ENV)
-if _RAW_URL is None:
-    pytest.skip(
-        "TEST_DATABASE_URL is not set: PostgreSQL integration tests were NOT run "
-        "(see ML/.env.example).",
-        allow_module_level=True,
-    )
-
-TEST_URL = database.normalise_database_url(_RAW_URL, database.TEST_DATABASE_URL_ENV)
-if "test" not in TEST_URL.database.lower():
-    raise RuntimeError(
-        f"TEST_DATABASE_URL points at database '{TEST_URL.database}'. These tests drop and recreate "
-        "its schema, so its name must contain 'test'."
-    )
+TEST_URL = pg_support.require_test_database()
 
 TABLES = {"students", "risk_assessments", "interventions"}
 
 
 def alembic_config():
-    cfg = Config(str(ML_DIR / "alembic.ini"))
-    cfg.attributes["database_url"] = TEST_URL.render_as_string(hide_password=False)
-    cfg.attributes["configure_logger"] = False
-    return cfg
+    return pg_support.alembic_config(TEST_URL)
 
 
 def head_revision():
@@ -73,36 +56,16 @@ def user_tables(connection):
 
 @pytest.fixture(scope="module")
 def engine():
-    eng = database.create_db_engine(TEST_URL)
-    try:
-        with eng.connect() as conn:
-            conn.execute(text("SELECT 1"))
-    except OperationalError as exc:
-        pytest.fail(f"TEST_DATABASE_URL is set but PostgreSQL is unreachable: {exc.orig.__class__.__name__}")
-
     # Clean slate, then the real migrations (never create_all).
-    with eng.begin() as conn:
-        conn.execute(text("DROP SCHEMA public CASCADE"))
-        conn.execute(text("CREATE SCHEMA public"))
-    command.upgrade(alembic_config(), "head")
-
-    yield eng
-    eng.dispose()
+    yield from pg_support.migrated_engine(TEST_URL)
 
 
 @pytest.fixture
 def db(engine):
     """A session inside a transaction that is always rolled back."""
 
-    connection = engine.connect()
-    transaction = connection.begin()
-    session = Session(bind=connection, join_transaction_mode="create_savepoint", expire_on_commit=False)
-    try:
+    with pg_support.rolled_back_session(engine) as session:
         yield session
-    finally:
-        session.close()
-        transaction.rollback()
-        connection.close()
 
 
 def make_student(code="S-0001", **changes):

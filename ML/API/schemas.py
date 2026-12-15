@@ -180,7 +180,8 @@ class ErrorDetail(BaseModel):
 
 
 class ErrorResponse(BaseModel):
-    error: Literal["invalid_input", "model_unavailable", "internal_error"]
+    error: Literal["invalid_input", "not_found", "conflict", "model_unavailable",
+                   "database_unavailable", "internal_error"]
     message: str
     detail: list[ErrorDetail] = []
 
@@ -304,3 +305,110 @@ class ModelInfoResponse(_Strict):
         description="Recorded evaluation figures, or null if the evaluation report is missing, "
                     "incomplete or for a different model version."
     )
+
+
+# ============================================================
+# STUDENTS (M3)
+# ============================================================
+#
+# Limits come from the database columns (API/db/models.py) and the allowed
+# semesters from the model's feature metadata, so nothing is defined twice.
+# Department is free text (non-empty): the model's five departments are not
+# imposed on student records.
+
+from pydantic import StringConstraints, model_validator  # noqa: E402
+
+from .db.models import ENROLLMENT_YEAR_RANGE, Student  # noqa: E402
+from .db.schemas import StudentRead  # noqa: E402,F401  (response model for a student)
+
+
+def _column_length(name):
+    return Student.__table__.c[name].type.length
+
+
+def _text(name, description):
+    return Annotated[
+        str,
+        StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=_column_length(name)),
+        Field(description=description),
+    ]
+
+
+SEMESTERS = tuple(
+    next(m for m in load_metadata()["categorical_features"] if m["name"] == "Semester")["categories"]
+)
+
+StudentCode = _text("student_code", "Institution's student identifier; unique. Surrounding spaces are removed.")
+StudentName = _text("name", "Full name. Surrounding spaces are removed.")
+Department = _text("department", "Department (free text). Surrounding spaces are removed.")
+Semester = Annotated[
+    Literal[SEMESTERS],
+    Field(description="Year of study, as used by the risk model: " + ", ".join(SEMESTERS) + "."),
+]
+EnrollmentYear = Annotated[
+    int,
+    Field(strict=True, ge=ENROLLMENT_YEAR_RANGE[0], le=ENROLLMENT_YEAR_RANGE[1],
+          description=f"Year of enrolment, {ENROLLMENT_YEAR_RANGE[0]}-{ENROLLMENT_YEAR_RANGE[1]}."),
+]
+
+STUDENT_EXAMPLE = {
+    "student_code": "DEMO-0001",
+    "name": "Demo Student",
+    "department": "CS",
+    "semester": "Year 2",
+    "enrollment_year": 2025,
+}
+
+
+class StudentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [STUDENT_EXAMPLE]})
+
+    student_code: StudentCode
+    name: StudentName
+    department: Department
+    semester: Semester
+    enrollment_year: EnrollmentYear
+
+
+class StudentUpdate(BaseModel):
+    """
+    Partial update: send only the fields to change. A field that is sent
+    must be valid (null is not allowed: every student field is required).
+    """
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [{"semester": "Year 3"}]})
+
+    # Defaults are not validated, so an omitted field stays None (= unchanged),
+    # while an explicit null fails the type check.
+    student_code: StudentCode = None
+    name: StudentName = None
+    department: Department = None
+    semester: Semester = None
+    enrollment_year: EnrollmentYear = None
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("Send at least one field to update")
+        return self
+
+    def changes(self):
+        return self.model_dump(exclude_unset=True)
+
+
+class StudentListParams(BaseModel):
+    """Query parameters for GET /students."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(50, ge=1, le=200, description="Page size (1-200).")
+    offset: int = Field(0, ge=0, description="Number of students to skip.")
+    department: Optional[Department] = Field(None, description="Only this department (exact match).")
+    semester: Optional[Semester] = Field(None, description="Only this year of study.")
+
+
+class StudentList(BaseModel):
+    items: list[StudentRead] = Field(description="Students ordered by student_code.")
+    total: int = Field(description="Number of students matching the filters (all pages).")
+    limit: int
+    offset: int
