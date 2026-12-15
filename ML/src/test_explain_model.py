@@ -9,17 +9,17 @@ student = {
     "Assignment_Delay_Days": 6,
     "Travel_Time_Minutes": 80,
     "Stress_Index": 8,
-    "GPA": 5.5,
-    "Semester_GPA": 5.8,
-    "CGPA": 6.0,
+    "GPA": 3.5,
+    "Semester_GPA": 3.8,
+    "CGPA": 4.0,
 
     "Gender": "Male",
     "Internet_Access": "No",
     "Part_Time_Job": "No",
     "Scholarship": "No",
-    "Semester": 4,
+    "Semester": "Year 4",
     "Department": "CS",
-    "Parental_Education": "Graduate"
+    "Parental_Education": "Master"
 }
 
 

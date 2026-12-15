@@ -7,3 +7,5 @@ seaborn
 shap
 joblib
 jupyter
+fastapi
+uvicorn
