@@ -254,7 +254,7 @@ How it works:
 
 Values that are valid but outside the training data's range (e.g. 80 minutes of travel time, where the training maximum is 74.9) are scored with a warning in `input_warnings`. Fields the model does not use (Gender, Semester_GPA, CGPA) are ignored.
 
-> **API note (for M2):** the FastAPI route was deliberately not changed in M1. It does not yet catch `InvalidStudentData`, so input that passes the API's type checks but fails model validation (e.g. `"Department": "Computer Science"`) currently produces an HTTP 500 instead of a 422. Before M1, the same input silently returned a wrong prediction.
+> **API (M2):** the API request schema is generated from `feature_metadata.json`, so it enforces the same rules and returns HTTP 422 with one entry per invalid field (see the README's API section). It is stricter than the Python functions in two ways: numbers sent as strings are rejected, and unknown fields are rejected (only Gender, Semester_GPA and CGPA are accepted and ignored, for backward compatibility; they are listed in `ignored_inputs`). The M1 gap, where invalid input caused HTTP 500, is closed.
 
 ---
 

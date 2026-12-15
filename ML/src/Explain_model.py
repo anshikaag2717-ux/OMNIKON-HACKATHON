@@ -25,7 +25,12 @@ def explain_prediction(student_data, top_n=5):
         explanation_note
     """
 
-    result = score_student(student_data)
+    return build_explanation(score_student(student_data), top_n=top_n)
+
+
+def build_explanation(result, top_n=5):
+    """Explanation fields from an already-scored student (model_service.score_student)."""
+
     increasing, reducing = explain_row(result["row"], top_n=top_n)
 
     return {

@@ -59,7 +59,9 @@ The cut-offs live in `models/risk_bands.json`, written by `train.py`. "Low" is n
 ```text
 ML/
 ├── API/
-│   └── main.py               FastAPI application
+│   ├── main.py               FastAPI application (routes, errors, CORS)
+│   ├── schemas.py            request/response schemas (generated from feature metadata)
+│   └── config.py             settings from environment variables (CORS origins)
 │
 ├── DATA/
 │   ├── student_dropout_dataset.csv
@@ -148,14 +150,12 @@ Combines the prediction, explanation, and recommendation components into one com
 
 ### `API/main.py`
 
-Contains the FastAPI application.
+Contains the FastAPI application. Routes are thin: they validate the request, call the model service, and turn problems into clear HTTP errors.
 
-It:
-
-* Exposes `POST /predict`
-* Validates student input using Pydantic
-* Calls `student_risk.assess_student()`
-* Returns the complete assessment as JSON
+* Exposes `GET /`, `GET /model-info` and `POST /predict`
+* Validates student input with a Pydantic schema generated from `models/feature_metadata.json` (`API/schemas.py`)
+* Calls `student_risk.assess_student()`, which validates and scores each student once
+* Configures CORS from an environment variable (`API/config.py`)
 
 ### `models/dropout_model.joblib`
 
@@ -228,43 +228,99 @@ pip install -r ML/requirements-dev.txt
 python -m pytest ML/tests
 ```
 
-The tests check reproducibility (data split, live model, archived original), that Gender is absent and has no effect, prediction consistency, calibration, risk bands, explanation directions, input validation, and that `/predict` still works.
+The tests check reproducibility (data split, live model, archived original), that Gender is absent and has no effect, prediction consistency, calibration, risk bands, explanation directions, input validation, and the API: every endpoint, 422 responses for each kind of invalid input, Gender having no effect, the response schema, 500/503 handling without leaking internals, CORS, and that the model is loaded once and run once per request.
 
 ---
 
 ## API
 
-The backend runs as a FastAPI application.
+The backend runs as a FastAPI application (`ML/API/`). It loads the model once at startup and exposes three endpoints.
+
+### Configuration
+
+| Environment variable | Default | Meaning |
+| -------------------- | ------- | ------- |
+| `STUDENT_ROOT_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated browser origins allowed to call the API (CORS). The default is the local Vite dev server only. Setting the variable **replaces** the default list. `*` (any origin) works only if you set it explicitly; it is logged as a warning and should not be used in production. A malformed value (e.g. `localhost:5173` without `http://`) stops the server at startup. |
+
+Only `GET` and `POST` with a `Content-Type` header are allowed cross-origin, and no cookies/credentials are used (there is no authentication yet).
+
+Example (PowerShell), for a deployed frontend plus local development:
+
+```powershell
+$env:STUDENT_ROOT_CORS_ORIGINS = "https://advisor.example.edu,http://localhost:5173"
+```
 
 ### Start the API
 
-From the project root:
+From the project root, after installing `ML/requirements.txt` (see [Installation](#installation)):
 
 ```bash
 uvicorn ML.API.main:app --reload
 ```
 
-The API will run at:
+(From inside `ML/`, use `uvicorn API.main:app --reload`.)
 
-```text
-http://127.0.0.1:8000
+The API runs at `http://127.0.0.1:8000`, with interactive documentation at `http://127.0.0.1:8000/docs`.
+
+If the model files cannot be loaded, the server still starts and logs the error; `GET /` then reports `"status": "unavailable"` and the other endpoints return HTTP 503 until the files are fixed.
+
+### Endpoints
+
+| Method and path | Purpose | Responses |
+| --------------- | ------- | --------- |
+| `GET /` | Health check: is the API up, is the model loaded, which version | 200, or 503 if the model is not loaded |
+| `GET /model-info` | Model version, every input with its valid range/categories and whether it is required, ignored fields, risk-band definitions and cut-offs, and the evaluation figures recorded in `reports/evaluation_report.json` (test ROC-AUC, Brier score, band dropout rates, baselines) | 200, 503 |
+| `POST /predict` | Risk assessment for one student | 200, 422, 500, 503 |
+
+`GET /` response:
+
+```json
+{"message": "Student Dropout Risk API is running", "status": "healthy", "model_loaded": true, "model_version": "2.0.0", "api_version": "2.0.0"}
 ```
 
-### Swagger Documentation
+### `POST /predict` request
 
-Open:
+| Field | Type | Valid values | Required |
+| ----- | ---- | ------------ | -------- |
+| `Age` | number | 14-80 | yes |
+| `Attendance_Rate` | number (%) | 0-100 | yes |
+| `Assignment_Delay_Days` | number | 0-365 | yes |
+| `Travel_Time_Minutes` | number | 0-600 | yes |
+| `GPA` | number | 0-4 | yes |
+| `Family_Income` | number | 0-10,000,000 | no (imputed) |
+| `Study_Hours_per_Day` | number | 0-24 | no (imputed) |
+| `Stress_Index` | number | 1-10 | no (imputed) |
+| `Internet_Access`, `Part_Time_Job`, `Scholarship` | text | `"Yes"`, `"No"` | yes |
+| `Semester` | text | `"Year 1"` ... `"Year 4"` | yes |
+| `Department` | text | `"Arts"`, `"Business"`, `"CS"`, `"Engineering"`, `"Science"` | yes |
+| `Parental_Education` | text | `"High School"`, `"Bachelor"`, `"Master"`, `"PhD"` | no (imputed) |
+| `Gender`, `Semester_GPA`, `CGPA` | text / number / number | accepted for backward compatibility, **ignored** | no |
 
-```text
-http://127.0.0.1:8000/docs
+These rules are not typed into the API by hand: the request schema is generated from `models/feature_metadata.json`, which `train.py` writes alongside the model, so the API and the model service always enforce the same ranges and categories. `GET /model-info` returns the same information.
+
+### Validation behaviour
+
+* **Numbers** must be JSON numbers (integers are fine). Strings such as `"3.5"`, booleans, `NaN` and infinity are rejected, as are values outside the valid range (e.g. GPA 4.5, attendance 101).
+* **Categories** must match exactly (`"CS"`, not `"Computer Science"` or `"cs"`). Unknown categories are rejected, never silently treated as "other".
+* **Optional inputs** (`Family_Income`, `Study_Hours_per_Day`, `Stress_Index`, `Parental_Education`) may be omitted or `null`. They are filled in exactly as during training (median / most frequent value) and listed in `imputed_inputs`. Every other input is required.
+* **Gender** is never used. It is accepted (so older clients keep working), has no effect on the result, and is listed in `ignored_inputs`. The same applies to `Semester_GPA` and `CGPA`, which are still range-checked (0-4) if sent.
+* **Unknown fields** are rejected, so a misspelling such as `Stress_index` is reported instead of the real field being silently imputed.
+* Values that are valid but outside the range seen in training (e.g. 80 minutes of travel time) are scored, with a warning in `input_warnings`.
+
+Every problem in a request is reported at once, with HTTP 422 and one entry per field. Input values are not echoed back. Example:
+
+```json
+{
+  "error": "invalid_input",
+  "message": "The request has 2 invalid field(s).",
+  "detail": [
+    {"field": "GPA", "message": "Input should be less than or equal to 4.", "type": "less_than_equal"},
+    {"field": "Department", "message": "Input should be 'Arts', 'Business', 'CS', 'Engineering' or 'Science'.", "type": "literal_error"}
+  ]
+}
 ```
 
-Swagger can be used to test the prediction API directly.
-
-### Endpoint
-
-```text
-POST /predict
-```
+Unexpected server errors return HTTP 500 with `{"error": "internal_error", "message": "An unexpected error occurred.", "detail": []}`. The details and stack trace go to the server log only.
 
 ---
 
@@ -277,12 +333,9 @@ POST /predict
   "Study_Hours_per_Day": 4,
   "Attendance_Rate": 65,
   "Assignment_Delay_Days": 6,
-  "Travel_Time_Minutes": 80,
+  "Travel_Time_Minutes": 45,
   "Stress_Index": 8,
   "GPA": 1.5,
-  "Semester_GPA": 1.8,
-  "CGPA": 2.0,
-  "Gender": "Male",
   "Internet_Access": "No",
   "Part_Time_Job": "No",
   "Scholarship": "No",
@@ -292,14 +345,18 @@ POST /predict
 }
 ```
 
+```bash
+curl -X POST http://127.0.0.1:8000/predict -H "Content-Type: application/json" -d @request.json
+```
+
 ## Example Response
 
-Actual response from model v2.0.0 for the request above (lists shortened to their first entries):
+Actual response from the running API (model v2.0.0) for the request above, with the factor and recommendation lists shortened to their first entries (the full response has 5 risk factors, 2 risk-reducing factors and 5 recommendations):
 
 ```json
 {
-  "risk_probability": 0.8199,
-  "risk_percentage": 81.99,
+  "risk_probability": 0.7602,
+  "risk_percentage": 76.02,
   "risk_level": "High",
   "risk_factors": [
     {
@@ -332,22 +389,19 @@ Actual response from model v2.0.0 for the request above (lists shortened to thei
       "priority": "High"
     }
   ],
-  "relative_risk_percentile": 98.6,
+  "relative_risk_percentile": 96.8,
   "risk_band_label": "High priority",
   "suggested_action": "Contact proactively: advisor outreach recommended.",
   "model_version": "2.0.0",
-  "input_warnings": [
-    "Travel_Time_Minutes=80 is outside the training data range (5-74.9); the prediction is an extrapolation"
-  ],
+  "input_warnings": [],
   "imputed_inputs": [],
+  "ignored_inputs": [],
   "interpretation_note": "risk_probability is the model's estimated dropout probability on a benchmark dataset of unverified provenance. relative_risk_percentile is a ranking against the reference students, not a probability. Neither is a decision about a student.",
   "explanation_note": "Factors describe how this student's inputs compare with the average training student and how the model associates them with risk. They are statistical associations, not causes."
 }
 ```
 
-The first six fields are the same as before M1; the rest were added. `Gender` is still accepted in the request but is ignored by the model.
-
-> **Known gap (planned for M2):** the API route does not yet turn invalid model inputs into a 422 response. A request that passes the API's type checks but uses an unknown category (e.g. `"Department": "Computer Science"`) currently returns HTTP 500.
+The first six fields are the same as in the original API. `risk_level` is the capacity-based band (High = top 10% of reference scores, Medium = next 20%); `relative_risk_percentile` is a ranking, not a probability. Sending the original 17-field request (with `Gender`, `Semester_GPA` and `CGPA`) gives the identical result, except that `ignored_inputs` is `["CGPA", "Gender", "Semester_GPA"]`.
 
 ---
 
@@ -410,13 +464,7 @@ Then open the Swagger documentation:
 http://127.0.0.1:8000/docs
 ```
 
-Use:
-
-```text
-POST /predict
-```
-
-to send student data and receive the complete risk assessment.
+Use `POST /predict` to send student data and receive the complete risk assessment, and `GET /model-info` to see which inputs and values are accepted. See [API](#api) for details.
 
 ---
 
@@ -425,9 +473,9 @@ to send student data and receive the complete risk assessment.
 ```text
 Frontend
    ↓
-FastAPI /predict
+FastAPI /predict  (validation from feature_metadata.json, CORS, errors)
    ↓
-student_risk.py
+student_risk.py   (validates and scores once via model_service.py)
    ├── predict.py
    ├── Explain_model.py
    └── recommendation.py

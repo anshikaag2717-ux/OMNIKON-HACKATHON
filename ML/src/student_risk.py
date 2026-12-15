@@ -1,5 +1,6 @@
-from predict import predict_dropout
-from Explain_model import explain_prediction
+from model_service import score_student
+from predict import build_prediction
+from Explain_model import build_explanation
 from recommendation import generate_recommendations
 
 
@@ -12,20 +13,25 @@ def assess_student(student_data):
     2. Model explanation (direction-aware factors)
     3. Intervention recommendations
 
+    The student is validated and scored once; the prediction and the
+    explanation are both built from that single result.
+
     Raises model_service.InvalidStudentData for data that cannot be scored.
     """
 
     # -----------------------------
-    # 1. Get prediction (validates the input)
+    # 1. Validate and score (the only model call)
     # -----------------------------
-    prediction = predict_dropout(student_data)
+    result = score_student(student_data)
+
+    prediction = build_prediction(result)
 
     risk_level = prediction["risk_level"]
 
     # -----------------------------
     # 2. Explain prediction
     # -----------------------------
-    explanation = explain_prediction(student_data)
+    explanation = build_explanation(result)
 
     risk_factors = explanation["risk_increasing_factors"]
 
@@ -42,7 +48,7 @@ def assess_student(student_data):
     # -----------------------------
     # 4. Return complete result
     # The first six keys are unchanged from the original response; the rest
-    # were added in M1.
+    # were added in M1 (ignored_inputs in M2).
     # -----------------------------
     return {
         "risk_probability": prediction["risk_probability"],
@@ -61,6 +67,7 @@ def assess_student(student_data):
         "model_version": prediction["model_version"],
         "input_warnings": prediction["input_warnings"],
         "imputed_inputs": prediction["imputed_inputs"],
+        "ignored_inputs": result["ignored"],
         "interpretation_note": prediction["interpretation_note"],
         "explanation_note": explanation["explanation_note"],
     }

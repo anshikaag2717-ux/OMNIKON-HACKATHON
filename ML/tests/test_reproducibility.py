@@ -21,7 +21,7 @@ README_EXAMPLE = {
     "Study_Hours_per_Day": 4,
     "Attendance_Rate": 65,
     "Assignment_Delay_Days": 6,
-    "Travel_Time_Minutes": 80,  # same as the README example; outside the training range -> warning
+    "Travel_Time_Minutes": 80,  # the original (pre-M2) README example; outside the training range -> warning
     "Stress_Index": 8,
     "GPA": 1.5,
     "Semester_GPA": 1.8,

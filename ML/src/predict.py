@@ -1,4 +1,4 @@
-from model_service import PROBABILITY_NOTE, load_artifacts, score_student
+from model_service import PROBABILITY_NOTE, score_student
 
 
 def predict_dropout(student_data):
@@ -29,7 +29,12 @@ def predict_dropout(student_data):
         or is a category the model does not know.
     """
 
-    result = score_student(student_data)
+    return build_prediction(score_student(student_data))
+
+
+def build_prediction(result):
+    """Prediction fields from an already-scored student (model_service.score_student)."""
+
     band = result["band"]
     probability = result["probability"]
 
@@ -40,7 +45,7 @@ def predict_dropout(student_data):
         "risk_level": band["name"],
         "risk_band_label": band["label"],
         "suggested_action": band["suggested_action"],
-        "model_version": load_artifacts().version,
+        "model_version": result["model_version"],
         "input_warnings": result["warnings"],
         "imputed_inputs": result["imputed"],
         "interpretation_note": PROBABILITY_NOTE,

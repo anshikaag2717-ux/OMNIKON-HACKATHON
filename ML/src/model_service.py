@@ -28,6 +28,16 @@ MODELS_DIR = ML_DIR / "models"
 MODEL_PATH = MODELS_DIR / "dropout_model.joblib"
 METADATA_PATH = MODELS_DIR / "feature_metadata.json"
 RISK_BANDS_PATH = MODELS_DIR / "risk_bands.json"
+EVALUATION_REPORT_PATH = ML_DIR / "reports" / "evaluation_report.json"
+
+# Fields the original (v1) API required that the v2 model does not use. They
+# are still accepted so older clients keep working, but never reach the model.
+ACCEPTED_IGNORED_FIELDS = ("Gender", "Semester_GPA", "CGPA")
+
+_SUMMARY_METRICS = (
+    "roc_auc", "pr_auc_average_precision", "brier_score", "log_loss",
+    "expected_calibration_error_10_bins",
+)
 
 # Contributions smaller than this (in log-odds) are not shown as factors.
 MIN_CONTRIBUTION = 0.05
@@ -47,11 +57,25 @@ EXPLANATION_NOTE = (
 
 
 class InvalidStudentData(ValueError):
-    """Raised when student data cannot be scored. ``errors`` lists every problem found."""
+    """
+    Raised when student data cannot be scored.
+
+    ``errors``        every problem found, as readable strings
+    ``field_errors``  the same problems as {"field", "message", "type"} dicts,
+                      so callers such as the API can report them per field
+    """
 
     def __init__(self, errors):
-        self.errors = list(errors)
+        self.field_errors = [
+            e if isinstance(e, dict) else {"field": None, "message": str(e), "type": "invalid"}
+            for e in errors
+        ]
+        self.errors = [e["message"] for e in self.field_errors]
         super().__init__("Invalid student data: " + "; ".join(self.errors))
+
+
+def _field_error(field, message, kind):
+    return {"field": field, "message": message, "type": kind}
 
 
 # ============================================================
@@ -92,11 +116,26 @@ class Artifacts:
 
 
 @lru_cache(maxsize=1)
+def load_metadata():
+    """
+    feature_metadata.json only (no model). Cheap; used to build request
+    schemas from the same definitions that validate_student() enforces.
+    """
+
+    return json.loads(METADATA_PATH.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
 def load_artifacts():
-    """Load the live artifacts once per process."""
+    """
+    Load the live artifacts once per process.
+
+    A failure raises (and is not cached), so a fixed deployment recovers on
+    the next call without restarting the process.
+    """
 
     model = joblib.load(MODEL_PATH)
-    metadata = json.loads(METADATA_PATH.read_text(encoding="utf-8"))
+    metadata = load_metadata()
     risk_bands = json.loads(RISK_BANDS_PATH.read_text(encoding="utf-8"))
 
     return Artifacts(model, metadata, risk_bands)
@@ -132,7 +171,9 @@ def validate_student(student_data, artifacts=None):
     artifacts = artifacts or load_artifacts()
 
     if not isinstance(student_data, dict):
-        raise InvalidStudentData([f"student data must be a dictionary, got {type(student_data).__name__}"])
+        raise InvalidStudentData([_field_error(
+            None, f"student data must be a dictionary, got {type(student_data).__name__}", "type_error"
+        )])
 
     errors, warnings, imputed, row = [], [], [], {}
 
@@ -147,21 +188,21 @@ def validate_student(student_data, artifacts=None):
                     row[name] = np.nan
                     imputed.append(name)
                 else:
-                    errors.append(f"{name} is required")
+                    errors.append(_field_error(name, f"{name} is required", "missing"))
                 continue
 
             if isinstance(value, bool) or not isinstance(value, Real):
-                errors.append(f"{name} must be a number, got {value!r}")
+                errors.append(_field_error(name, f"{name} must be a number, got {value!r}", "type_error"))
                 continue
 
             value = float(value)
             if not math.isfinite(value):
-                errors.append(f"{name} must be a finite number")
+                errors.append(_field_error(name, f"{name} must be a finite number", "not_finite"))
                 continue
 
             low, high = meta["valid_range"]
             if not low <= value <= high:
-                errors.append(f"{name} must be between {low} and {high}, got {value:g}")
+                errors.append(_field_error(name, f"{name} must be between {low} and {high}, got {value:g}", "out_of_range"))
                 continue
 
             t_low, t_high = meta["training_range"]
@@ -183,11 +224,13 @@ def validate_student(student_data, artifacts=None):
                     row[name] = np.nan
                     imputed.append(name)
                 else:
-                    errors.append(f"{name} is required")
+                    errors.append(_field_error(name, f"{name} is required", "missing"))
                 continue
 
             if not isinstance(value, str) or value not in meta["categories"]:
-                errors.append(f"{name} must be one of {meta['categories']}, got {value!r}")
+                errors.append(_field_error(
+                    name, f"{name} must be one of {meta['categories']}, got {value!r}", "unknown_category"
+                ))
                 continue
 
             row[name] = value
@@ -228,8 +271,23 @@ def risk_band(score, artifacts=None):
     return artifacts.bands[-1]
 
 
+def ignored_fields(student_data, artifacts=None):
+    """Provided (non-missing) fields that the model does not use, e.g. Gender."""
+
+    artifacts = artifacts or load_artifacts()
+    return sorted(
+        name for name, value in student_data.items()
+        if name not in artifacts.inputs and not _is_missing(value)
+    )
+
+
 def score_student(student_data, artifacts=None):
-    """Validate and score one student."""
+    """
+    Validate and score one student: the single place where the model is run.
+
+    The returned dict is everything the prediction, explanation and
+    recommendation layers need, so one request is validated and scored once.
+    """
 
     artifacts = artifacts or load_artifacts()
     row, warnings, imputed = validate_student(student_data, artifacts)
@@ -244,6 +302,8 @@ def score_student(student_data, artifacts=None):
         "band": band,
         "warnings": warnings,
         "imputed": imputed,
+        "ignored": ignored_fields(student_data, artifacts),
+        "model_version": artifacts.version,
     }
 
 
@@ -387,3 +447,104 @@ def explain_row(row, top_n=5, artifacts=None):
         [describe_contribution(c, artifacts) for c in increasing[:top_n]],
         [describe_contribution(c, artifacts) for c in reducing[:top_n]],
     )
+
+
+# ============================================================
+# MODEL DESCRIPTION (for /model-info)
+# ============================================================
+
+def _pick(source, keys):
+    return {k: source[k] for k in keys if k in source}
+
+
+@lru_cache(maxsize=1)
+def load_evaluation_summary():
+    """
+    Selected, path-free figures from reports/evaluation_report.json, or None
+    if the report is missing or describes a different model version.
+    Copies recorded values only; nothing is recomputed here.
+    """
+
+    if not EVALUATION_REPORT_PATH.exists():
+        return None
+
+    report = json.loads(EVALUATION_REPORT_PATH.read_text(encoding="utf-8"))
+    if report.get("model", {}).get("version") != load_metadata()["model_version"]:
+        return None
+
+    test = report["test"]
+    bands = report["risk_bands"]
+
+    return {
+        "dataset_note": report["note"],
+        "generated_at_utc": report["generated_at_utc"],
+        "data": _pick(report["data"], ("rows", "dropout_rate")),
+        "split": _pick(report["split"], ("method", "test_size", "train_rows", "test_rows", "validation_method")),
+        "validation_out_of_fold": _pick(report["validation_out_of_fold"], _SUMMARY_METRICS),
+        "test": _pick(test["v2_current"], _SUMMARY_METRICS),
+        "test_baselines": {
+            name: _pick(test[name], ("roc_auc", "brier_score"))
+            for name in ("v1_original", "gpa_only_baseline") if name in test
+        },
+        "risk_bands_on_test": bands.get("test"),
+        "flagged_high_or_medium_on_test": _pick(
+            bands.get("test_flagged_high_or_medium", {}),
+            ("flagged_share", "precision", "recall"),
+        ),
+    }
+
+
+def describe_model(artifacts=None):
+    """Public description of the live model: inputs, bands and evaluation. No file paths."""
+
+    artifacts = artifacts or load_artifacts()
+    metadata = artifacts.metadata
+    rb = artifacts.risk_bands
+
+    numeric = [
+        {
+            "name": m["name"],
+            "label": m["label"],
+            "unit": m["unit"],
+            "valid_range": m["valid_range"],
+            "training_range": m["training_range"],
+            "required": not m["missing_allowed"],
+            "imputed_with": m["imputation_value"] if m["missing_allowed"] else None,
+        }
+        for m in artifacts.numeric.values()
+    ]
+    categorical = [
+        {
+            "name": m["name"],
+            "categories": m["categories"],
+            "category_labels": m["category_labels"],
+            "required": not m["missing_allowed"],
+            "imputed_with": m["imputation_value"] if m["missing_allowed"] else None,
+        }
+        for m in artifacts.categorical.values()
+    ]
+    excluded = metadata.get("excluded_columns", {})
+
+    return {
+        "model_version": artifacts.version,
+        "description": metadata.get("description"),
+        "model_type": "Logistic Regression (median/most-frequent imputation, scaling, one-hot encoding)",
+        "inputs": {"numeric": numeric, "categorical": categorical},
+        "ignored_fields": [
+            {"name": name, "reason": excluded.get(name, "not a model input")}
+            for name in ACCEPTED_IGNORED_FIELDS
+        ],
+        "risk_bands": {
+            "method": rb["method"],
+            "score_definition": rb["score_definition"],
+            "percentile_definition": rb["percentile_definition"],
+            "bands": [
+                _pick(b, ("name", "label", "top_share", "min_score", "suggested_action"))
+                for b in artifacts.bands
+            ],
+        },
+        "explanation_method": metadata.get("explanation_method"),
+        "interpretation_note": PROBABILITY_NOTE,
+        "explanation_note": EXPLANATION_NOTE,
+        "evaluation": load_evaluation_summary(),
+    }

@@ -1,8 +1,22 @@
-from fastapi import FastAPI
-from pydantic import BaseModel
+"""
+Student Dropout Risk API.
 
-from pathlib import Path
+Routes are thin: they validate the request (schemas.py), call the model
+service (ML/src), and shape errors. All ML logic lives in the service.
+
+Start from the repository root:
+    uvicorn ML.API.main:app --reload
+"""
+
+import logging
 import sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 
 # ============================================================
@@ -12,18 +26,58 @@ import sys
 # Project root = ML/
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
-# ML/src/
-SRC_PATH = PROJECT_ROOT / "src"
+# Allow Python to import the model service and pipeline from ML/src/
+sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
-# Allow Python to import files from src/
-sys.path.insert(0, str(SRC_PATH))
+import model_service  # noqa: E402
+from model_service import InvalidStudentData  # noqa: E402
+from student_risk import assess_student  # noqa: E402
+
+from .config import API_VERSION, cors_origins  # noqa: E402
+from .schemas import (  # noqa: E402
+    ErrorResponse,
+    HealthResponse,
+    PredictionResponse,
+    StudentData,
+)
+
+
+logger = logging.getLogger("student_root.api")
+
+
+class ModelUnavailable(Exception):
+    """The model artifacts could not be loaded."""
 
 
 # ============================================================
-# IMPORT ML PIPELINE
+# MODEL LOADING (once per process)
 # ============================================================
 
-from student_risk import assess_student
+def get_artifacts():
+    """
+    Dependency: the loaded model artifacts.
+
+    load_artifacts() is cached, so the model is read from disk once per
+    process (at startup, see lifespan). If loading failed, each request
+    retries and gets a 503 until the artifacts are fixed.
+    """
+
+    try:
+        return model_service.load_artifacts()
+    except Exception as exc:
+        logger.exception("Model artifacts could not be loaded")
+        raise ModelUnavailable() from exc
+
+
+@asynccontextmanager
+async def lifespan(app):
+    try:
+        artifacts = model_service.load_artifacts()
+        logger.info("Loaded model version %s", artifacts.version)
+    except Exception:
+        # Start anyway so that / reports the problem; prediction routes return 503.
+        logger.exception("Model artifacts could not be loaded at startup")
+    yield
 
 
 # ============================================================
@@ -32,66 +86,122 @@ from student_risk import assess_student
 
 app = FastAPI(
     title="Student Dropout Risk API",
-    description="API for predicting student dropout risk",
-    version="1.0.0"
+    description=(
+        "Advisor-facing dropout-risk estimates from a Logistic Regression model trained on a "
+        "benchmark dataset. Estimates are decision support, not decisions about students."
+    ),
+    version=API_VERSION,
+    lifespan=lifespan,
+)
+
+ERROR_RESPONSES = {
+    422: {"model": ErrorResponse, "description": "Invalid input"},
+    500: {"model": ErrorResponse, "description": "Unexpected server error"},
+    503: {"model": ErrorResponse, "description": "Model not available"},
+}
+
+
+# ============================================================
+# ERRORS
+# ============================================================
+
+def _error(status, error, message, detail=()):
+    return JSONResponse(
+        status_code=status,
+        content={"error": error, "message": message, "detail": list(detail)},
+    )
+
+
+def _field_name(loc):
+    parts = [str(p) for p in loc]
+    if parts and parts[0] == "body":
+        parts = parts[1:]
+    return ".".join(parts) or None
+
+
+def _message(err):
+    if err["type"] == "extra_forbidden":
+        return "Unknown field: not an input of this API (see GET /model-info for accepted fields)."
+    if err["type"] == "missing":
+        return "Field required."
+    return err["msg"] + "."
+
+
+@app.exception_handler(RequestValidationError)
+async def request_validation_error(request: Request, exc: RequestValidationError):
+    # Input values are deliberately not echoed back or logged (they describe a student).
+    detail = [
+        {"field": None, "message": "The request body is not valid JSON.", "type": err["type"]}
+        if err["type"] == "json_invalid"
+        else {"field": _field_name(err["loc"]), "message": _message(err), "type": err["type"]}
+        for err in exc.errors()
+    ]
+    return _error(422, "invalid_input", f"The request has {len(detail)} invalid field(s).", detail)
+
+
+@app.exception_handler(InvalidStudentData)
+async def invalid_student_data(request: Request, exc: InvalidStudentData):
+    # Normally unreachable (the schema enforces the same rules); kept so that
+    # service-level validation can never surface as a 500.
+    return _error(422, "invalid_input", f"The request has {len(exc.field_errors)} invalid field(s).",
+                  exc.field_errors)
+
+
+@app.exception_handler(ModelUnavailable)
+async def model_unavailable(request: Request, exc: ModelUnavailable):
+    return _error(503, "model_unavailable", "The prediction model is not available. Try again later.")
+
+
+@app.middleware("http")
+async def unexpected_errors(request: Request, call_next):
+    # Registered before CORS, so CORS stays the outer layer and even a 500
+    # carries CORS headers. The traceback goes to the server log only.
+    try:
+        return await call_next(request)
+    except Exception:
+        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+        return _error(500, "internal_error", "An unexpected error occurred.")
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins(),
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+    allow_credentials=False,
 )
 
 
 # ============================================================
-# STUDENT INPUT SCHEMA
+# ROUTES
 # ============================================================
 
-class StudentData(BaseModel):
-
-    Age: int
-
-    Gender: str
-    Department: str
-    Semester: str
-
-    CGPA: float
-    GPA: float
-    Semester_GPA: float
-
-    Attendance_Rate: float
-    Study_Hours_per_Day: float
-    Assignment_Delay_Days: float
-    Travel_Time_Minutes: float
-
-    Family_Income: float
-    Stress_Index: float
-
-    Parental_Education: str
-    Internet_Access: str
-    Scholarship: str
-    Part_Time_Job: str
-
-
-# ============================================================
-# ROOT / HEALTH CHECK
-# ============================================================
-
-@app.get("/")
+@app.get("/", response_model=HealthResponse, responses={503: {"model": HealthResponse}})
 def root():
+    """Health check: is the API up and is the model loaded?"""
 
-    return {
-        "message": "Student Dropout Risk API is running",
-        "status": "healthy"
-    }
+    body = {"message": "Student Dropout Risk API is running", "api_version": API_VERSION}
+    try:
+        artifacts = model_service.load_artifacts()
+    except Exception:
+        logger.exception("Health check: model artifacts could not be loaded")
+        return JSONResponse(
+            status_code=503,
+            content={**body, "status": "unavailable", "model_loaded": False, "model_version": None},
+        )
+
+    return {**body, "status": "healthy", "model_loaded": True, "model_version": artifacts.version}
 
 
-# ============================================================
-# PREDICTION ENDPOINT
-# ============================================================
+@app.get("/model-info", responses=ERROR_RESPONSES)
+def model_info(artifacts=Depends(get_artifacts)):
+    """Model version, inputs and valid values, risk-band definitions and recorded evaluation figures."""
 
-@app.post("/predict")
-def predict_student(student: StudentData):
+    return model_service.describe_model(artifacts)
 
-    # Convert Pydantic model into normal Python dictionary
-    student_data = student.model_dump()
 
-    # Run complete ML pipeline
-    result = assess_student(student_data)
+@app.post("/predict", response_model=PredictionResponse, responses=ERROR_RESPONSES)
+def predict_student(student: StudentData, artifacts=Depends(get_artifacts)):
+    """Risk estimate, relative percentile, risk band, contributing factors and recommendations."""
 
-    # Return prediction + explanation + recommendations
-    return result
+    return assess_student(student.model_dump())
