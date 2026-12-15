@@ -117,6 +117,67 @@ def test_errors_do_not_echo_values(client):
     assert "Secret-Code" not in response.text
 
 
+# Unicode (security review M2): one stored form per text, no invisible code characters
+
+INVISIBLE = ["\u200b", "\ufeff", "\u00ad", "\u202e", "\u2066", "\x1b"]   # zero-width space, BOM, soft
+                                                                          # hyphen, RTL override, isolate, ESC
+WHITESPACE_CONTROLS = ["\n", "\t", "\r"]                                    # trimmed at the ends, rejected inside
+
+
+@pytest.mark.parametrize("code", [
+    *("SECRET-A" + c + "B" for c in INVISIBLE + WHITESPACE_CONTROLS),
+    *("SECRET-AB" + c for c in INVISIBLE),
+    *(c + "SECRET-AB" for c in INVISIBLE),
+])
+def test_student_code_rejects_control_and_invisible_characters(client, code):
+    for response in (client.post("/students", json=body(student_code=code)),
+                     client.patch(f"/students/{ID}", json={"student_code": code})):
+        payload = assert_422(response, "student_code", "value_error")
+        assert "SECRET" not in response.text
+        assert "invisible" in payload["detail"][0]["message"]
+
+
+def test_text_is_normalised_to_one_unicode_form():
+    import unicodedata
+    from API.schemas import StudentCreate, StudentListParams, StudentUpdate
+
+    composed, decomposed = unicodedata.normalize("NFC", "José"), unicodedata.normalize("NFD", "José")
+    assert composed != decomposed
+    created = StudentCreate(**body(student_code=decomposed, name=decomposed, department=decomposed))
+    assert created.student_code == created.name == created.department == composed
+    assert StudentUpdate(student_code=decomposed).changes() == {"student_code": composed}
+    assert StudentListParams(department=decomposed).department == composed
+
+
+def test_length_limit_applies_to_the_normalised_form(client):
+    from API.schemas import StudentCreate
+    # 50 decomposed "é" = 100 code points before NFC, 50 after: fits String(50).
+    assert len(StudentCreate(**body(student_code="e\u0301" * 50)).student_code) == 50
+    # U+0958 becomes 2 code points under NFC: 26 of them (52 stored) are too long.
+    assert_422(client.post("/students", json=body(student_code="\u0958" * 26)), "student_code", "string_too_long")
+
+
+def test_openapi_documents_the_text_length_limits():
+    schemas = api.app.openapi()["components"]["schemas"]
+    for model in ("StudentCreate", "StudentUpdate"):
+        props = schemas[model]["properties"]
+        limits = {f: props[f].get("maxLength") for f in ("student_code", "name", "department")}
+        assert limits == {"student_code": 50, "name": 200, "department": 100}, (model, props)
+
+
+def test_trailing_newline_is_trimmed_not_rejected():
+    from API.schemas import StudentCreate
+    assert StudentCreate(**body(student_code=" \tS-1\r\n")).student_code == "S-1"
+
+
+def test_names_keep_joiners_needed_by_indic_scripts():
+    # ZWJ/ZWNJ are invisible (Cf) but part of correct Devanagari spelling,
+    # so only student_code rejects them.
+    from API.schemas import StudentCreate
+    name = "क्\u200dष नाम\u200c"
+    assert StudentCreate(**body(name=name)).name == name
+
+
 # ------------------------------------------------------------
 # PATCH /students/{id} validation
 # ------------------------------------------------------------

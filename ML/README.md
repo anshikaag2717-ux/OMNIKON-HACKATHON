@@ -291,7 +291,7 @@ Traceback (most recent call last):
   ...
 ```
 
-Unexpected errors are logged with their full traceback (logger `student_root.api`); clients only ever receive the generic error body. Student input values are not written to the log. The application's loggers do not pass records on to the root logger, so each message appears once even if another log configuration is added.
+Unexpected errors are logged with their full traceback (logger `student_root.api`); clients only ever receive the generic error body. Student input values are not written to the log; database errors are logged with the SQL statement but without its parameters (the engine uses `hide_parameters=True`). The application's loggers do not pass records on to the root logger, so each message appears once even if another log configuration is added.
 
 ### Endpoints
 
@@ -477,13 +477,13 @@ With `DATABASE_URL` configured and the migrations applied, the API manages stude
 
 | Field | Rules |
 | ----- | ----- |
-| `student_code` | text, surrounding spaces removed, 1-50 characters, unique (case-sensitive: `A-1` and `a-1` are different codes) |
+| `student_code` | text, surrounding spaces removed, 1-50 characters, unique (case-sensitive: `A-1` and `a-1` are different codes); control and invisible characters (newline, tab, zero-width space, direction marks; Unicode categories Cc and Cf) are rejected, so look-alike codes cannot be created |
 | `name` | text, trimmed, 1-200 characters |
 | `department` | text, trimmed, 1-100 characters; free text, no fixed list |
 | `semester` | one of `Year 1`, `Year 2`, `Year 3`, `Year 4`: the categories the model's `Semester` input uses (`models/feature_metadata.json`) |
 | `enrollment_year` | whole number 1900-2100 (the database constraint); strings such as `"2025"` are rejected |
 
-Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
+All text fields are normalised to Unicode NFC, so `é` typed as one character or as `e` + accent is stored, compared and filtered as the same text; the length limits apply to the normalised form. Names and departments keep invisible joiners (ZWJ/ZWNJ), which Indic scripts need. Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
 
 **Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (0 to 9223372036854775807, PostgreSQL's largest integer; default 0), `department` and `semester` (exact match after trimming; both may be combined). Results are always ordered by `student_code`, then `id`, so pages are stable. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422.
 
@@ -636,7 +636,7 @@ python -m pytest ML/tests -m "not postgres"
 * `tests/test_db_models.py` needs no server: model definitions, constraints, configuration, session lifecycle, Pydantic views, migration script.
 * `tests/test_db_postgres.py` needs PostgreSQL: it **drops and rebuilds the schema** of `TEST_DATABASE_URL` with the migrations (the database name must contain `test`), runs upgrade/downgrade cycles, checks that models and migrated schema match, and checks that PostgreSQL enforces every constraint, foreign key, cascade and default. Each data test runs in a rolled-back transaction.
 * `tests/test_students_api.py` needs no server: Student request validation, invalid UUIDs, error format, 503 when the database is missing or unreachable, and that prediction works without a database.
-* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update (including one racing a delete), duplicate codes, 404s, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
+* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update (including one racing a delete), duplicate codes (including Unicode look-alikes), 404s, that deletes are committed, that database errors do not log student data, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
 * If `TEST_DATABASE_URL` is not set, those tests are **skipped and reported as not run**; if it is set but the server is unreachable, they **fail**. SQLite is never used as a substitute.
 
 ---

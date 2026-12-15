@@ -245,6 +245,22 @@ def test_duplicate_detected_after_trimming(client):
     assert_error(client.post("/students", json=student_body("  S-DUP  ")), 409, "conflict")
 
 
+def test_decomposed_unicode_is_the_same_code(client):
+    # Security review M2: "José" typed as NFC and as NFD used to be two codes.
+    import unicodedata
+    created = create(client, unicodedata.normalize("NFC", "S-José"))
+    assert created["student_code"] == unicodedata.normalize("NFC", "S-José")
+    response = client.post("/students", json=student_body(unicodedata.normalize("NFD", "S-José")))
+    assert_error(response, 409, "conflict")
+
+
+def test_department_filter_matches_either_unicode_form(client):
+    import unicodedata
+    create(client, "S-0001", department=unicodedata.normalize("NFD", "Économie"))
+    response = client.get("/students", params={"department": unicodedata.normalize("NFC", "Économie")})
+    assert response.json()["total"] == 1
+
+
 def test_codes_are_case_sensitive(client):
     # No case-folding rule exists in the design; "s-dup" and "S-DUP" are different codes.
     create(client, "S-DUP")
@@ -439,6 +455,29 @@ def test_unmigrated_database_is_503_not_500(client, db, method):
     assert "relation" not in response.text
 
 
+def test_database_errors_do_not_log_student_data(engine, client, db, caplog, monkeypatch):
+    # Security review M1: a real driver error during an INSERT used to write the
+    # SQL parameters (name, code) to the log. Make the INSERT time out on a lock.
+    import logging
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    db.execute(text("SET LOCAL lock_timeout = '200ms'"))
+    locker = engine.connect()
+    lock_tx = locker.begin()
+    locker.execute(text("LOCK TABLE students IN ACCESS EXCLUSIVE MODE"))
+    try:
+        with caplog.at_level(logging.ERROR, logger="student_root"):
+            response = client.post("/students", json=student_body("PRIVATE-CODE-77", name="Private Person Name"))
+    finally:
+        lock_tx.rollback()
+        locker.close()
+
+    assert_error(response, 503, "database_unavailable")
+    assert "LockNotAvailable" in caplog.text                 # the error was logged...
+    for value in ("Private Person Name", "PRIVATE-CODE-77"):
+        assert value not in caplog.text                       # ...without the student's data
+        assert value not in response.text
+
+
 def test_largest_accepted_offset_works(client):
     from API.schemas import PG_BIGINT_MAX
     create(client, "S-0001")
@@ -452,6 +491,17 @@ def test_postgresql_rejects_nul_so_validation_must(db):
     from sqlalchemy.exc import DataError
     with pytest.raises(DataError):
         repository.list_students(db, limit=1, offset=0, department="C\x00S")
+
+
+def test_delete_is_committed(committing):
+    # Security review T1: the delete must persist beyond the request. Checked
+    # from a separate session (the rolled-back client fixture cannot see a
+    # missing commit).
+    client, factory = committing
+    student = create(client, "PGTEST-DELETE")
+    assert client.delete(f"/students/{student['id']}").status_code == 204
+    with factory() as session:
+        assert session.get(Student, uuid.UUID(student["id"])) is None
 
 
 def test_committed_changes_persist_and_updated_at_advances(committing):

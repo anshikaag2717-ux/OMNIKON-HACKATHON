@@ -99,7 +99,12 @@ def create_db_engine(url=None, **kwargs):
     """A new engine for ``url`` (default: DATABASE_URL). Does not connect yet."""
 
     url = normalise_database_url(url) if url is not None else get_database_url()
-    options = {"pool_pre_ping": True}    # replace connections the server has closed
+    options = {
+        "pool_pre_ping": True,     # replace connections the server has closed
+        # Error messages must not carry the SQL parameters: they are student
+        # data, and errors are logged. The statement itself is still shown.
+        "hide_parameters": True,
+    }
     options.update(kwargs)
     return create_engine(url, **options)
 

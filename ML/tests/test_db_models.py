@@ -315,6 +315,12 @@ def test_engine_and_factory_created_once(configured):
     assert database.get_session_factory().kw["expire_on_commit"] is False
 
 
+def test_engine_hides_sql_parameters_from_error_messages(configured):
+    # SQL parameters are student data; errors are logged (security review M1).
+    assert database.get_engine().hide_parameters is True
+    assert database.create_db_engine(PG_URL).hide_parameters is True
+
+
 def test_get_db_yields_a_session_and_closes_it(configured):
     generator = database.get_db()
     session = next(generator)

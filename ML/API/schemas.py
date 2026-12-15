@@ -316,7 +316,10 @@ class ModelInfoResponse(_Strict):
 # Department is free text (non-empty): the model's five departments are not
 # imposed on student records.
 
+import unicodedata  # noqa: E402
+
 from pydantic import AfterValidator, StringConstraints, model_validator  # noqa: E402
+from pydantic_core import PydanticCustomError  # noqa: E402
 
 from .db.models import ENROLLMENT_YEAR_RANGE, Student  # noqa: E402
 from .db.schemas import StudentRead  # noqa: E402,F401  (response model for a student)
@@ -338,12 +341,51 @@ def _no_nul(value):
     return value
 
 
-def _text(name, description):
+def _nfc(value):
+    # One stored form per text: "é" typed as one character or as "e" + accent
+    # would otherwise be two different (but identical-looking) values, e.g. two
+    # student_codes for one student.
+    return unicodedata.normalize("NFC", value)
+
+
+def _max_length(limit):
+    # Checked after NFC, on the form that is stored: normalising can shorten
+    # text (e + accent -> é) and, for a few characters, lengthen it
+    # (e.g. Devanagari U+0958 -> U+0915 U+093C). Same error as Pydantic's own.
+    def check(value):
+        if len(value) > limit:
+            raise PydanticCustomError("string_too_long", "String should have at most {max_length} characters",
+                                      {"max_length": limit})
+        return value
+    return check
+
+
+# Unicode categories with no visible glyph: Cc = control characters (newline,
+# tab, NUL, ...), Cf = invisible formatting (zero-width space, direction
+# marks, ...). In an identifier they only make look-alike duplicates.
+_INVISIBLE_CATEGORIES = {"Cc", "Cf"}
+
+
+def _visible_code(value):
+    if any(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in value):
+        raise ValueError("student_code must not contain control or invisible characters "
+                         "(e.g. newline, tab, zero-width space)")
+    return value
+
+
+def _text(name, description, *extra_checks):
+    # Order matters: StringConstraints must come first so Pydantic applies them
+    # inside its string check (type, trimming, non-empty); a validator placed
+    # before them would turn trimming off.
     return Annotated[
         str,
-        StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=_column_length(name)),
+        StringConstraints(strict=True, strip_whitespace=True, min_length=1),
+        AfterValidator(_nfc),
+        AfterValidator(_max_length(_column_length(name))),
         AfterValidator(_no_nul),
-        Field(description=description),
+        *(AfterValidator(check) for check in extra_checks),
+        # The limit is enforced by _max_length; this only documents it in /docs.
+        Field(description=description, json_schema_extra={"minLength": 1, "maxLength": _column_length(name)}),
     ]
 
 
@@ -351,7 +393,12 @@ SEMESTERS = tuple(
     next(m for m in load_metadata()["categorical_features"] if m["name"] == "Semester")["categories"]
 )
 
-StudentCode = _text("student_code", "Institution's student identifier; unique. Surrounding spaces are removed.")
+StudentCode = _text(
+    "student_code",
+    "Institution's student identifier; unique. Surrounding spaces are removed, Unicode is normalised (NFC); "
+    "control and invisible characters are rejected.",
+    _visible_code,
+)
 StudentName = _text("name", "Full name. Surrounding spaces are removed.")
 Department = _text("department", "Department (free text). Surrounding spaces are removed.")
 Semester = Annotated[
