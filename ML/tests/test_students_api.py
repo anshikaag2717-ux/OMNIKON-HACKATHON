@@ -7,6 +7,8 @@ requests never reach the database.
 Behaviour against real PostgreSQL: test_students_postgres.py.
 """
 
+import types
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -117,44 +119,115 @@ def test_errors_do_not_echo_values(client):
     assert "Secret-Code" not in response.text
 
 
-# Unicode (security review M2): one stored form per text, no invisible code characters
+# student_code: ASCII allowlist (security review M2/F1)
+# Every Unicode case found in the reviews, plus ASCII characters outside the
+# allowlist. Each must be rejected on create and on update.
 
-INVISIBLE = ["\u200b", "\ufeff", "\u00ad", "\u202e", "\u2066", "\x1b"]   # zero-width space, BOM, soft
-                                                                          # hyphen, RTL override, isolate, ESC
-WHITESPACE_CONTROLS = ["\n", "\t", "\r"]                                    # trimmed at the ends, rejected inside
+REJECTED_CODE_CHARACTERS = {
+    "Cyrillic A (U+0410)": "\u0410",
+    "Greek O (U+039F)": "\u039f",
+    "fullwidth A (U+FF21)": "\uff21",
+    "Latin e with acute, composed (NFC)": "\u00e9",
+    "e + combining acute (NFD)": "e\u0301",
+    "lone combining acute (U+0301)": "\u0301",
+    "combining grapheme joiner (U+034F)": "\u034f",
+    "variation selector (U+FE0F)": "\ufe0f",
+    "zero-width space (U+200B)": "\u200b",
+    "zero-width joiner (U+200D)": "\u200d",
+    "byte-order mark (U+FEFF)": "\ufeff",
+    "soft hyphen (U+00AD)": "\u00ad",
+    "right-to-left override (U+202E)": "\u202e",
+    "left-to-right isolate (U+2066)": "\u2066",
+    "no-break space (U+00A0)": "\u00a0",
+    "ideographic space (U+3000)": "\u3000",
+    "line separator (U+2028)": "\u2028",
+    "paragraph separator (U+2029)": "\u2029",
+    "Hangul filler (U+3164)": "\u3164",
+    "Braille blank (U+2800)": "\u2800",
+    "Devanagari digit one (U+0967)": "\u0967",
+    "Arabic-Indic digit one (U+0661)": "\u0661",
+    "sharp s (U+00DF)": "\u00df",
+    "emoji (U+1F393)": "\U0001f393",
+    "NUL": "\x00",
+    "escape (ESC)": "\x1b",
+    "space": " ",
+    "tab": "\t",
+    "newline": "\n",
+    "carriage return": "\r",
+    "apostrophe": "'",
+    "semicolon": ";",
+    "percent": "%",
+    "plus": "+",
+    "comma": ",",
+    "backslash": "\\",
+    "at sign": "@",
+    "hash": "#",
+}
+ASCII_WHITESPACE_AT_ENDS_IS_TRIMMED = {" ", "\t", "\n", "\r"}
 
 
-@pytest.mark.parametrize("code", [
-    *("SECRET-A" + c + "B" for c in INVISIBLE + WHITESPACE_CONTROLS),
-    *("SECRET-AB" + c for c in INVISIBLE),
-    *(c + "SECRET-AB" for c in INVISIBLE),
-])
-def test_student_code_rejects_control_and_invisible_characters(client, code):
+def _code_cases():
+    for label, char in REJECTED_CODE_CHARACTERS.items():
+        yield pytest.param("SECRET-A" + char + "B", id=f"inside: {label}")
+        if char not in ASCII_WHITESPACE_AT_ENDS_IS_TRIMMED:
+            yield pytest.param(char + "SECRET-AB", id=f"leading: {label}")
+            yield pytest.param("SECRET-AB" + char, id=f"trailing: {label}")
+
+
+@pytest.mark.parametrize("code", _code_cases())
+def test_student_code_accepts_only_the_ascii_allowlist(client, code):
     for response in (client.post("/students", json=body(student_code=code)),
                      client.patch(f"/students/{ID}", json={"student_code": code})):
-        payload = assert_422(response, "student_code", "value_error")
-        assert "SECRET" not in response.text
-        assert "invisible" in payload["detail"][0]["message"]
+        payload = assert_422(response, "student_code", "string_pattern_mismatch")
+        assert "SECRET" not in response.text                    # the value is not echoed
+        assert "ASCII letters" in payload["detail"][0]["message"]
 
+
+def test_student_code_allowed_characters_and_upper_case():
+    from API.schemas import StudentCreate, StudentUpdate
+    assert StudentCreate(**body(student_code="cs-2026/001.a_b")).student_code == "CS-2026/001.A_B"
+    assert StudentCreate(**body(student_code="AZaz09-_/.")).student_code == "AZAZ09-_/."
+    assert StudentUpdate(student_code="cs-2026-001").changes() == {"student_code": "CS-2026-001"}
+
+
+def test_student_code_trims_only_ascii_whitespace():
+    from API.schemas import StudentCreate
+    assert StudentCreate(**body(student_code=" \t\n\r\f\vcs-1 \t\r\n")).student_code == "CS-1"
+
+
+def test_student_code_length_is_checked_after_trimming():
+    from API.schemas import StudentCreate
+    assert StudentCreate(**body(student_code="  " + "a" * 50 + "  ")).student_code == "A" * 50
+    with pytest.raises(Exception) as info:
+        StudentCreate(**body(student_code="a" * 51))
+    assert info.value.errors()[0]["type"] == "string_too_long"
+
+
+def test_student_code_is_documented_with_its_pattern():
+    props = api.app.openapi()["components"]["schemas"]["StudentCreate"]["properties"]["student_code"]
+    assert props["pattern"] == "^[A-Za-z0-9_./-]+$"
+    assert "A-Z a-z 0-9 - _ / ." in props["description"]
+
+
+# Names and departments: Unicode allowed, normalised to NFC (security review M2)
 
 def test_text_is_normalised_to_one_unicode_form():
     import unicodedata
-    from API.schemas import StudentCreate, StudentListParams, StudentUpdate
+    from API.schemas import StudentCreate, StudentListParams
 
     composed, decomposed = unicodedata.normalize("NFC", "José"), unicodedata.normalize("NFD", "José")
     assert composed != decomposed
-    created = StudentCreate(**body(student_code=decomposed, name=decomposed, department=decomposed))
-    assert created.student_code == created.name == created.department == composed
-    assert StudentUpdate(student_code=decomposed).changes() == {"student_code": composed}
+    created = StudentCreate(**body(name=decomposed, department=decomposed))
+    assert created.name == created.department == composed
     assert StudentListParams(department=decomposed).department == composed
 
 
 def test_length_limit_applies_to_the_normalised_form(client):
     from API.schemas import StudentCreate
-    # 50 decomposed "é" = 100 code points before NFC, 50 after: fits String(50).
-    assert len(StudentCreate(**body(student_code="e\u0301" * 50)).student_code) == 50
-    # U+0958 becomes 2 code points under NFC: 26 of them (52 stored) are too long.
-    assert_422(client.post("/students", json=body(student_code="\u0958" * 26)), "student_code", "string_too_long")
+    # 200 decomposed "é" = 400 code points before NFC, 200 after: fits String(200).
+    assert len(StudentCreate(**body(name="e\u0301" * 200)).name) == 200
+    # U+0958 becomes 2 code points under NFC: 101 of them (202 stored) are too long.
+    assert_422(client.post("/students", json=body(name="\u0958" * 101)), "name", "string_too_long")
 
 
 def test_openapi_documents_the_text_length_limits():
@@ -163,11 +236,6 @@ def test_openapi_documents_the_text_length_limits():
         props = schemas[model]["properties"]
         limits = {f: props[f].get("maxLength") for f in ("student_code", "name", "department")}
         assert limits == {"student_code": 50, "name": 200, "department": 100}, (model, props)
-
-
-def test_trailing_newline_is_trimmed_not_rejected():
-    from API.schemas import StudentCreate
-    assert StudentCreate(**body(student_code=" \tS-1\r\n")).student_code == "S-1"
 
 
 def test_names_keep_joiners_needed_by_indic_scripts():
@@ -227,7 +295,7 @@ def test_offset_is_limited_to_what_postgresql_accepts(client):
     assert_422(client.get("/students?offset=100000000000000000000"), "offset", "less_than_equal")
 
 
-@pytest.mark.parametrize("field", ["student_code", "name", "department"])
+@pytest.mark.parametrize("field", ["name", "department"])     # student_code: covered by the ASCII allowlist
 def test_nul_character_is_rejected_on_create_and_update(client, field):
     # PostgreSQL text cannot contain NUL; it used to reach the database and give a 500.
     payload = assert_422(client.post("/students", json=body(**{field: "A\u0000B"})), field, "value_error")
@@ -287,6 +355,72 @@ def test_missing_schema_is_503_with_a_hint_in_the_log(client, monkeypatch, caplo
                                "message": "The database is not available. Try again later.", "detail": []}
     assert "secret" not in response.text
     assert "alembic upgrade head" in caplog.text
+
+
+class _FakeCheckViolation(Exception):
+    """Stands in for psycopg.errors.CheckViolation: message quotes the row, like PostgreSQL's DETAIL."""
+
+    sqlstate = "23514"
+
+    def __init__(self):
+        super().__init__('new row for relation "students" violates check constraint '
+                         '"ck_students_semester_not_blank"\nDETAIL:  Failing row contains '
+                         '(3f1c3c4e, FAKE-CODE-991, Fake Student Name, CS,    , 2025).')
+        self.diag = types.SimpleNamespace(table_name="students", column_name=None,
+                                          constraint_name="ck_students_semester_not_blank")
+
+
+@pytest.mark.parametrize("wrap", ["sqlalchemy", "chained"])
+def test_database_error_logs_a_summary_without_student_data(client, monkeypatch, caplog, wrap):
+    # Security review F2: the log must not contain the driver text / DETAIL.
+    import logging
+    from sqlalchemy.exc import IntegrityError
+    from API import students as student_routes
+
+    def fail(*args, **kwargs):
+        error = IntegrityError("INSERT INTO students ...", {"name": "Fake Student Name"}, _FakeCheckViolation())
+        if wrap == "sqlalchemy":
+            raise error
+        message = "wrapper mentioning " + error.params["name"]    # runtime data, as real code might add
+        raise RuntimeError(message) from error
+
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    monkeypatch.setattr(student_routes.repository, "list_students", fail)
+    with caplog.at_level(logging.ERROR, logger="student_root"):
+        response = client.get("/students")
+
+    assert response.status_code == 500
+    for secret in ("Fake Student Name", "FAKE-CODE-991", "Failing row", "DETAIL"):
+        assert secret not in caplog.text, secret
+        assert secret not in response.text
+    assert "_FakeCheckViolation" in caplog.text and "sqlstate=23514" in caplog.text
+    assert "table=students" in caplog.text and "constraint=ck_students_semester_not_blank" in caplog.text
+    assert "test_students_api.py" in caplog.text            # code locations are kept
+
+
+@pytest.mark.parametrize("error_class,status", [
+    ("OperationalError", 503),      # database_unreachable handler
+    ("InterfaceError", 503),
+    ("ProgrammingError", 500),      # database_programming_error, non-schema branch
+    ("DataError", 422),             # database_rejected_value handler
+])
+def test_every_database_error_handler_omits_driver_text(client, monkeypatch, caplog, error_class, status):
+    import logging
+    import sqlalchemy.exc
+    from API import students as student_routes
+
+    def fail(*args, **kwargs):
+        raise getattr(sqlalchemy.exc, error_class)("SELECT ...", {}, _FakeCheckViolation())
+
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    monkeypatch.setattr(student_routes.repository, "list_students", fail)
+    with caplog.at_level(logging.WARNING, logger="student_root"):
+        response = client.get("/students")
+
+    assert response.status_code == status
+    assert "sqlstate=23514" in caplog.text                   # a summary was logged...
+    for secret in ("Fake Student Name", "FAKE-CODE-991", "Failing row", "DETAIL"):
+        assert secret not in caplog.text, secret              # ...without the driver text
 
 
 def test_other_programming_errors_stay_500(client, monkeypatch):

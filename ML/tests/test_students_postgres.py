@@ -17,7 +17,7 @@ from datetime import datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from API import main as api
@@ -245,13 +245,27 @@ def test_duplicate_detected_after_trimming(client):
     assert_error(client.post("/students", json=student_body("  S-DUP  ")), 409, "conflict")
 
 
-def test_decomposed_unicode_is_the_same_code(client):
-    # Security review M2: "José" typed as NFC and as NFD used to be two codes.
-    import unicodedata
-    created = create(client, unicodedata.normalize("NFC", "S-José"))
-    assert created["student_code"] == unicodedata.normalize("NFC", "S-José")
-    response = client.post("/students", json=student_body(unicodedata.normalize("NFD", "S-José")))
+def test_codes_are_stored_in_upper_case_and_compared_case_insensitively(client):
+    # Security review F1: cs-2026-001 and CS-2026-001 must not be two students.
+    created = create(client, "cs-2026-001")
+    assert created["student_code"] == "CS-2026-001"
+    assert client.get(f"/students/{created['id']}").json()["student_code"] == "CS-2026-001"
+    assert_error(client.post("/students", json=student_body("CS-2026-001")), 409, "conflict")
+    assert_error(client.post("/students", json=student_body(" Cs-2026-001\t")), 409, "conflict")
+
+    other = create(client, "CS-2026-002")
+    response = client.patch(f"/students/{other['id']}", json={"student_code": "cs-2026-001"})
     assert_error(response, 409, "conflict")
+    renamed = client.patch(f"/students/{other['id']}", json={"student_code": "cs-2026-003"})
+    assert renamed.status_code == 200 and renamed.json()["student_code"] == "CS-2026-003"
+
+
+def test_unicode_look_alike_code_is_rejected_not_stored(client, db):
+    create(client, "SEC-A")
+    for look_alike in ("SEC-\u0410", "SEC-\uff21", "SEC-A\u200b", "SEC\u00a0A", "SEC-A\u0301"):
+        response = client.post("/students", json=student_body(look_alike))
+        assert response.status_code == 422, look_alike
+    assert db.scalar(select(func.count()).select_from(Student)) == 1
 
 
 def test_department_filter_matches_either_unicode_form(client):
@@ -259,12 +273,6 @@ def test_department_filter_matches_either_unicode_form(client):
     create(client, "S-0001", department=unicodedata.normalize("NFD", "Économie"))
     response = client.get("/students", params={"department": unicodedata.normalize("NFC", "Économie")})
     assert response.json()["total"] == 1
-
-
-def test_codes_are_case_sensitive(client):
-    # No case-folding rule exists in the design; "s-dup" and "S-DUP" are different codes.
-    create(client, "S-DUP")
-    assert client.post("/students", json=student_body("s-dup")).status_code == 201
 
 
 def test_duplicate_student_code_on_update_is_409_and_changes_nothing(client):
@@ -476,6 +484,32 @@ def test_database_errors_do_not_log_student_data(engine, client, db, caplog, mon
     for value in ("Private Person Name", "PRIVATE-CODE-77"):
         assert value not in caplog.text                       # ...without the student's data
         assert value not in response.text
+
+
+def test_check_violation_is_logged_without_student_data(client, caplog, monkeypatch):
+    # Security review F2/F3: a real PostgreSQL check violation. Its DETAIL
+    # ("Failing row contains (...)") quotes the row; the log must not.
+    # Simulates a bug that writes a value validation would have refused.
+    import logging
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    original = repository.create_student
+
+    def write_blank_semester(session, data):
+        return original(session, {**data, "semester": "   "})
+
+    monkeypatch.setattr(repository, "create_student", write_blank_semester)
+    with caplog.at_level(logging.ERROR, logger="student_root"):
+        response = client.post("/students", json=student_body("FAKE-CODE-991", name="Fake Student Name"))
+
+    assert response.status_code == 500
+    assert response.json() == {"error": "internal_error", "message": "An unexpected error occurred.", "detail": []}
+    for secret in ("Fake Student Name", "FAKE-CODE-991", "Failing row", "DETAIL"):
+        assert secret not in caplog.text, secret
+        assert secret not in response.text
+    # ...but the log still says what failed and where.
+    assert "IntegrityError/CheckViolation" in caplog.text and "sqlstate=23514" in caplog.text
+    assert "table=students" in caplog.text and "constraint=ck_students_semester_not_blank" in caplog.text
+    assert "_commit" in caplog.text and "students.py" in caplog.text
 
 
 def test_largest_accepted_offset_works(client):

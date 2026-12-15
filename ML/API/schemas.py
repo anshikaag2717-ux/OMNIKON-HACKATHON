@@ -316,6 +316,7 @@ class ModelInfoResponse(_Strict):
 # Department is free text (non-empty): the model's five departments are not
 # imposed on student records.
 
+import re  # noqa: E402
 import unicodedata  # noqa: E402
 
 from pydantic import AfterValidator, StringConstraints, model_validator  # noqa: E402
@@ -360,17 +361,36 @@ def _max_length(limit):
     return check
 
 
-# Unicode categories with no visible glyph: Cc = control characters (newline,
-# tab, NUL, ...), Cf = invisible formatting (zero-width space, direction
-# marks, ...). In an identifier they only make look-alike duplicates.
-_INVISIBLE_CATEGORIES = {"Cc", "Cf"}
+# student_code: an ASCII allowlist. Only these characters can ever be stored,
+# so Unicode look-alikes (Cyrillic "А", fullwidth "Ａ"), invisible characters,
+# combining marks and unusual spaces are all rejected by construction.
+STUDENT_CODE_CHARACTERS = "A-Z a-z 0-9 - _ / ."
+_STUDENT_CODE_PATTERN = re.compile(r"[A-Za-z0-9_./-]+")
+# Only ASCII whitespace is trimmed; any other leading/trailing character
+# (no-break space, zero-width space, ...) stays and is rejected.
+_ASCII_WHITESPACE = " \t\n\r\f\v"
 
 
-def _visible_code(value):
-    if any(unicodedata.category(ch) in _INVISIBLE_CATEGORIES for ch in value):
-        raise ValueError("student_code must not contain control or invisible characters "
-                         "(e.g. newline, tab, zero-width space)")
-    return value
+def _student_code(value):
+    """Trim ASCII whitespace, check length and characters, store in upper case."""
+
+    limit = _column_length("student_code")
+    code = value.strip(_ASCII_WHITESPACE)
+    if not code:
+        raise PydanticCustomError("string_too_short", "String should have at least {min_length} character",
+                                  {"min_length": 1})
+    if len(code) > limit:
+        raise PydanticCustomError("string_too_long", "String should have at most {max_length} characters",
+                                  {"max_length": limit})
+    if not _STUDENT_CODE_PATTERN.fullmatch(code):
+        # The submitted value is not repeated (it may identify a student).
+        raise PydanticCustomError(
+            "string_pattern_mismatch",
+            "student_code may contain only ASCII letters A-Z and a-z, digits 0-9, hyphen (-), underscore (_), "
+            "slash (/) and period (.); no spaces or other characters",
+        )
+    # Codes are case-insensitive: cs-2026-001 and CS-2026-001 are one code.
+    return code.upper()
 
 
 def _text(name, description, *extra_checks):
@@ -393,12 +413,19 @@ SEMESTERS = tuple(
     next(m for m in load_metadata()["categorical_features"] if m["name"] == "Semester")["categories"]
 )
 
-StudentCode = _text(
-    "student_code",
-    "Institution's student identifier; unique. Surrounding spaces are removed, Unicode is normalised (NFC); "
-    "control and invisible characters are rejected.",
-    _visible_code,
-)
+StudentCode = Annotated[
+    str,
+    StringConstraints(strict=True),
+    AfterValidator(_student_code),
+    Field(
+        description=(
+            "Institution's student identifier; unique. Allowed characters: " + STUDENT_CODE_CHARACTERS
+            + ". Leading/trailing ASCII whitespace is removed; stored and compared in upper case."
+        ),
+        json_schema_extra={"minLength": 1, "maxLength": _column_length("student_code"),
+                           "pattern": "^[A-Za-z0-9_./-]+$"},
+    ),
+]
 StudentName = _text("name", "Full name. Surrounding spaces are removed.")
 Department = _text("department", "Department (free text). Surrounding spaces are removed.")
 Semester = Annotated[

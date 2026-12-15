@@ -291,7 +291,7 @@ Traceback (most recent call last):
   ...
 ```
 
-Unexpected errors are logged with their full traceback (logger `student_root.api`); clients only ever receive the generic error body. Student input values are not written to the log; database errors are logged with the SQL statement but without its parameters (the engine uses `hide_parameters=True`). The application's loggers do not pass records on to the root logger, so each message appears once even if another log configuration is added.
+Unexpected errors are logged with their full traceback (logger `student_root.api`); clients only ever receive the generic error body. Student input values are not written to the log by the application. **Database errors** are an exception to the full-traceback rule: PostgreSQL's error text can quote row values (for example `DETAIL: Failing row contains (...)`), so for any error that is or wraps a database error the log contains only a summary (error class, SQLSTATE, and the table, column and constraint names where PostgreSQL reports them) and the traceback's code locations (file, line, source line), with **no exception messages**. SQL parameters are hidden as well (`hide_parameters=True`). Errors unrelated to the database are logged with their messages. The application's loggers do not pass records on to the root logger, so each message appears once even if another log configuration is added.
 
 ### Endpoints
 
@@ -477,13 +477,15 @@ With `DATABASE_URL` configured and the migrations applied, the API manages stude
 
 | Field | Rules |
 | ----- | ----- |
-| `student_code` | text, surrounding spaces removed, 1-50 characters, unique (case-sensitive: `A-1` and `a-1` are different codes); control and invisible characters (newline, tab, zero-width space, direction marks; Unicode categories Cc and Cf) are rejected, so look-alike codes cannot be created |
+| `student_code` | Leading and trailing ASCII whitespace (space, tab, newline, carriage return, form feed, vertical tab) is removed; no other character is trimmed. The rest must be 1-50 characters from this set only: `A-Z`, `a-z`, `0-9`, hyphen `-`, underscore `_`, slash `/`, period `.` (no internal spaces, no non-ASCII characters). The code is then converted to upper case, which is how it is stored and compared: `cs-2026-001` and `CS-2026-001` are the same code. Unique. |
 | `name` | text, trimmed, 1-200 characters |
 | `department` | text, trimmed, 1-100 characters; free text, no fixed list |
 | `semester` | one of `Year 1`, `Year 2`, `Year 3`, `Year 4`: the categories the model's `Semester` input uses (`models/feature_metadata.json`) |
 | `enrollment_year` | whole number 1900-2100 (the database constraint); strings such as `"2025"` are rejected |
 
-All text fields are normalised to Unicode NFC, so `é` typed as one character or as `e` + accent is stored, compared and filtered as the same text; the length limits apply to the normalised form. Names and departments keep invisible joiners (ZWJ/ZWNJ), which Indic scripts need. Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
+What the `student_code` rule covers, and what it does not: because only the ASCII characters above are accepted, a code cannot contain Unicode look-alike letters (e.g. Cyrillic `А`), zero-width or other invisible characters, combining marks, or non-ASCII spaces. It does not treat different ASCII characters as equal: `0` and `O`, or `1`, `I` and `l` (before upper-casing), remain different codes. The rule is enforced by the API; the database itself only requires a unique, non-blank code, so rows written directly with SQL are not checked.
+
+`name` and `department` accept any Unicode text and are normalised to Unicode NFC, so `é` typed as one character or as `e` + accent is stored, compared and filtered as the same text; the length limits apply to the normalised form. They keep invisible joiners (ZWJ/ZWNJ), which Indic scripts need. Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
 
 **Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (0 to 9223372036854775807, PostgreSQL's largest integer; default 0), `department` and `semester` (exact match after trimming; both may be combined). Results are always ordered by `student_code`, then `id`, so pages are stable. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422.
 
@@ -635,9 +637,19 @@ python -m pytest ML/tests -m "not postgres"
 
 * `tests/test_db_models.py` needs no server: model definitions, constraints, configuration, session lifecycle, Pydantic views, migration script.
 * `tests/test_db_postgres.py` needs PostgreSQL: it **drops and rebuilds the schema** of `TEST_DATABASE_URL` with the migrations (the database name must contain `test`), runs upgrade/downgrade cycles, checks that models and migrated schema match, and checks that PostgreSQL enforces every constraint, foreign key, cascade and default. Each data test runs in a rolled-back transaction.
-* `tests/test_students_api.py` needs no server: Student request validation, invalid UUIDs, error format, 503 when the database is missing or unreachable, and that prediction works without a database.
-* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update (including one racing a delete), duplicate codes (including Unicode look-alikes), 404s, that deletes are committed, that database errors do not log student data, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
+* `tests/test_students_api.py` needs no server: Student request validation (including every Unicode and ASCII character the `student_code` rule must reject), invalid UUIDs, error format, database-error logging without driver text, 503 when the database is missing or unreachable, and that prediction works without a database.
+* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update (including one racing a delete), duplicate codes (including upper/lower case variants), rejection of Unicode look-alike codes, 404s, that deletes are committed, that a real constraint violation and a lock timeout are logged without student data, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
 * If `TEST_DATABASE_URL` is not set, those tests are **skipped and reported as not run**; if it is set but the server is unreachable, they **fail**. SQLite is never used as a substitute.
+
+### 5. Deployment recommendation: PostgreSQL's own log
+
+The application keeps database error text out of **its** log, but the PostgreSQL server writes its own log, and by default an error there includes the `DETAIL` line, which can contain a whole row (for example a student's code and name after a constraint violation). For any deployment holding real student data, set in `postgresql.conf` (or with `ALTER SYSTEM`):
+
+```text
+log_error_verbosity = terse
+```
+
+`terse` leaves out the `DETAIL`, `HINT`, `QUERY` and `CONTEXT` parts of logged errors. This is a server setting; the application does not change it. Also restrict who can read the server's log files.
 
 ---
 

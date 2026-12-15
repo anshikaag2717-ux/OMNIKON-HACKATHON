@@ -11,6 +11,7 @@ Start from the repository root:
 import logging
 import math
 import sys
+import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy.exc import DataError, InterfaceError, OperationalError, ProgrammingError
+from sqlalchemy.exc import DataError, DBAPIError, InterfaceError, OperationalError, ProgrammingError
 
 
 # ============================================================
@@ -204,12 +205,63 @@ async def student_has_history(request: Request, exc: StudentHasHistory):
     )
 
 
+# ------------------------------------------------------------
+# Logging database errors safely
+# ------------------------------------------------------------
+# The driver's error text can quote student data: PostgreSQL's DETAIL for a
+# check violation is "Failing row contains (..., <code>, <name>, ...)". So
+# database errors are never logged with their message. The log gets a summary
+# (error class, SQLSTATE, table, column, constraint: schema names, not data)
+# and the traceback's code locations without any exception message.
+
+def _exception_chain(exc):
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        yield exc
+        exc = exc.__cause__ or (None if exc.__suppress_context__ else exc.__context__)
+
+
+def _is_database_error(exc):
+    # SQLAlchemy's wrapper, or a driver (psycopg) error, which carries a SQLSTATE.
+    return isinstance(exc, DBAPIError) or hasattr(exc, "sqlstate")
+
+
+def _database_error_in(exc):
+    return next((e for e in _exception_chain(exc) if _is_database_error(e)), None)
+
+
+def _database_error_summary(exc):
+    orig = getattr(exc, "orig", None) or exc
+    diag = getattr(orig, "diag", None)
+    name = type(exc).__name__ if orig is exc else f"{type(exc).__name__}/{type(orig).__name__}"
+    fields = [("sqlstate", getattr(orig, "sqlstate", None)), ("table", getattr(diag, "table_name", None)),
+              ("column", getattr(diag, "column_name", None)), ("constraint", getattr(diag, "constraint_name", None))]
+    return " ".join([name] + [f"{label}={value}" for label, value in fields if value])
+
+
+def _traceback_without_messages(exc):
+    parts = []
+    for link in reversed(list(_exception_chain(exc))):          # oldest cause first, like Python
+        parts.append(f"{type(link).__module__}.{type(link).__qualname__} (message not logged) at:\n")
+        parts.extend(traceback.format_tb(link.__traceback__))
+    return "".join(parts)
+
+
+def _log_database_error(level, what, request, exc, with_traceback=True):
+    summary = _database_error_summary(_database_error_in(exc) or exc)
+    if with_traceback:
+        logger.log(level, "%s on %s %s: %s\n%s", what, request.method, request.url.path, summary,
+                   _traceback_without_messages(exc))
+    else:
+        logger.log(level, "%s on %s %s: %s", what, request.method, request.url.path, summary)
+
+
 @app.exception_handler(DataError)
 async def database_rejected_value(request: Request, exc: DataError):
     # A value passed validation but PostgreSQL cannot store or compare it.
     # Validation should prevent this; the cause is logged, not returned.
-    logger.warning("Database rejected a value on %s %s: %s", request.method, request.url.path,
-                   type(exc.orig).__name__)
+    _log_database_error(logging.WARNING, "Database rejected a value", request, exc, with_traceback=False)
     return _error(422, "invalid_input", "A value in the request cannot be stored by the database.")
 
 
@@ -222,9 +274,7 @@ async def database_not_configured(request: Request, exc: database.DatabaseConfig
 @app.exception_handler(OperationalError)
 @app.exception_handler(InterfaceError)
 async def database_unreachable(request: Request, exc):
-    # The driver message may contain host names; it goes to the log only.
-    logger.error("Database error on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__,
-                 exc_info=exc)
+    _log_database_error(logging.ERROR, "Database unavailable", request, exc)
     return _error(503, "database_unavailable", "The database is not available. Try again later.")
 
 
@@ -241,7 +291,7 @@ async def database_programming_error(request: Request, exc: ProgrammingError):
                      "from ML/", request.method, request.url.path, _SCHEMA_MISSING[sqlstate])
         return _error(503, "database_unavailable", "The database is not available. Try again later.")
     # Any other ProgrammingError is a bug in our SQL: same as an unexpected error.
-    logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    _log_database_error(logging.ERROR, "Unhandled database error", request, exc)
     return _error(500, "internal_error", "An unexpected error occurred.")
 
 
@@ -251,8 +301,11 @@ async def unexpected_errors(request: Request, call_next):
     # carries CORS headers. The traceback goes to the server log only.
     try:
         return await call_next(request)
-    except Exception:
-        logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    except Exception as exc:
+        if _database_error_in(exc) is not None:
+            _log_database_error(logging.ERROR, "Unhandled database error", request, exc)
+        else:
+            logger.exception("Unhandled error on %s %s", request.method, request.url.path)
         return _error(500, "internal_error", "An unexpected error occurred.")
 
 
