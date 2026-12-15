@@ -499,3 +499,88 @@ class StudentList(BaseModel):
     total: int = Field(description="Number of students matching the filters (all pages).")
     limit: int
     offset: int
+
+
+# ============================================================
+# RISK ASSESSMENTS (M3 Stage 3)
+# ============================================================
+#
+# An assessment is a stored snapshot of one POST /students/{id}/assess
+# response. The model output is kept exactly as the service returned it; the
+# academic inputs themselves are not stored.
+
+import uuid  # noqa: E402
+from datetime import datetime  # noqa: E402
+from typing import Any  # noqa: E402
+
+from .db.models import RISK_LEVELS, RiskAssessment  # noqa: E402
+
+ASSESSMENT_NOTE = (
+    "A stored snapshot: the model's output for the inputs submitted at assessment_date, made with "
+    "model_version. It is never changed afterwards; each new assessment is a new record. "
+    "risk_probability is the model's estimated dropout probability (benchmark training data, not "
+    "validated for decisions about real students); relative_risk_percentile ranks the student against "
+    "the reference students and is not a probability. risk_level is a priority band based on advisor "
+    "capacity, not a predicted or certain outcome."
+)
+
+ModelVersion = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=True, min_length=1,
+                      max_length=RiskAssessment.__table__.c["model_version"].type.length),
+    AfterValidator(_no_nul),
+]
+
+
+class AssessmentCreated(PredictionResponse):
+    """The POST /predict response for this student, plus the stored record's identifiers."""
+
+    assessment_id: uuid.UUID = Field(description="Id of the stored assessment (GET /assessments/{id}).")
+    student_id: uuid.UUID
+    assessment_date: datetime = Field(description="When the assessment was stored (with time zone).")
+    assessment_note: str = Field(description="How to read a stored assessment.")
+
+
+class AssessmentRead(BaseModel):
+    """
+    A stored assessment. contributing_factors holds the factors that raised
+    the risk, then those that reduced it (each has "effect"). Factors and
+    recommendations are returned as stored, in the shape of the model
+    version that produced them.
+    """
+
+    id: uuid.UUID
+    student_id: uuid.UUID
+    student_code: str = Field(description="The student's identifier (no other personal data is included).")
+    model_version: str
+    risk_probability: float = Field(description="Model-estimated dropout probability, 0-1.")
+    relative_risk_percentile: float = Field(
+        description="Share (0-100) of reference students scored at or below this student. A ranking, not a probability."
+    )
+    risk_level: Literal[RISK_LEVELS] = Field(description="Capacity-based priority band, not an outcome.")
+    contributing_factors: list[dict[str, Any]]
+    recommendations: list[dict[str, Any]]
+    assessment_date: datetime
+
+
+class AssessmentDetail(AssessmentRead):
+    assessment_note: str
+
+
+class AssessmentListParams(BaseModel):
+    """Query parameters for the assessment history lists."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(50, ge=1, le=200, description="Page size (1-200).")
+    offset: int = Field(0, ge=0, le=PG_BIGINT_MAX, description="Number of assessments to skip.")
+    risk_level: Optional[Literal[RISK_LEVELS]] = Field(None, description="Only this risk band.")
+    model_version: Optional[ModelVersion] = Field(None, description="Only assessments made by this model version.")
+
+
+class AssessmentList(BaseModel):
+    items: list[AssessmentRead] = Field(description="Newest first (assessment_date, then id).")
+    total: int = Field(description="Number of assessments matching the filters (all pages).")
+    limit: int
+    offset: int
+    assessment_note: str

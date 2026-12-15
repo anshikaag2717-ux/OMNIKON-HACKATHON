@@ -12,14 +12,16 @@ import logging
 import math
 import sys
 import traceback
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 from sqlalchemy.exc import DataError, DBAPIError, InterfaceError, OperationalError, ProgrammingError
 
 
@@ -39,6 +41,9 @@ from student_risk import assess_student  # noqa: E402
 
 from .config import API_VERSION, configure_logging, cors_origins  # noqa: E402
 from .db import database  # noqa: E402
+from .db import assessments as assessment_repository  # noqa: E402
+from .db.assessments import AssessmentNotFound  # noqa: E402
+from .db.database import get_db  # noqa: E402
 from .db.students import DuplicateStudentCode, StudentHasHistory, StudentNotFound  # noqa: E402
 from .model_state import ModelProvider  # noqa: E402
 
@@ -51,6 +56,8 @@ try:
     # so the API cannot start without that file (unlike the model file, see
     # ModelProvider).
     from .schemas import (  # noqa: E402
+        ASSESSMENT_NOTE,
+        AssessmentCreated,
         ErrorResponse,
         EvaluationSummary,
         HealthResponse,
@@ -59,6 +66,7 @@ try:
         StudentData,
     )
     from .students import router as students_router  # noqa: E402  (uses the same schemas)
+    from .assessments import router as assessments_router  # noqa: E402
 except MetadataError as exc:
     logger.critical("Cannot start the API: %s", exc)
     raise
@@ -189,6 +197,12 @@ async def student_not_found(request: Request, exc: StudentNotFound):
                   [{"field": "student_id", "message": "No student has this id.", "type": "not_found"}])
 
 
+@app.exception_handler(AssessmentNotFound)
+async def assessment_not_found(request: Request, exc: AssessmentNotFound):
+    return _error(404, "not_found", "Assessment not found.",
+                  [{"field": "assessment_id", "message": "No assessment has this id.", "type": "not_found"}])
+
+
 @app.exception_handler(DuplicateStudentCode)
 async def duplicate_student_code(request: Request, exc: DuplicateStudentCode):
     return _error(409, "conflict", "A student with this student_code already exists.",
@@ -248,13 +262,20 @@ def _traceback_without_messages(exc):
     return "".join(parts)
 
 
+def _route_path(request):
+    # The route template (/students/{student_id}/assess), not the concrete URL:
+    # ids in the URL identify a student, and the template says enough to debug.
+    route = request.scope.get("route")
+    return getattr(route, "path", None) or request.url.path
+
+
 def _log_database_error(level, what, request, exc, with_traceback=True):
     summary = _database_error_summary(_database_error_in(exc) or exc)
     if with_traceback:
-        logger.log(level, "%s on %s %s: %s\n%s", what, request.method, request.url.path, summary,
+        logger.log(level, "%s on %s %s: %s\n%s", what, request.method, _route_path(request), summary,
                    _traceback_without_messages(exc))
     else:
-        logger.log(level, "%s on %s %s: %s", what, request.method, request.url.path, summary)
+        logger.log(level, "%s on %s %s: %s", what, request.method, _route_path(request), summary)
 
 
 @app.exception_handler(DataError)
@@ -373,4 +394,34 @@ def predict_student(student: StudentData, artifacts=Depends(get_artifacts)):
     return assess_student(student.model_dump())
 
 
+ASSESS_RESPONSES = {
+    404: {"model": ErrorResponse, "description": "Student not found"},
+    422: {"model": ErrorResponse, "description": "Invalid input"},
+    500: {"model": ErrorResponse, "description": "Unexpected server error"},
+    503: {"model": ErrorResponse, "description": "Model or database not available"},
+}
+
+
+@app.post("/students/{student_id}/assess", status_code=201, response_model=AssessmentCreated,
+          responses=ASSESS_RESPONSES, tags=["assessments"])
+def assess_and_store(student_id: uuid.UUID, student: StudentData, response: Response,
+                     artifacts=Depends(get_artifacts), db: Session = Depends(get_db)):
+    """
+    Score a stored student with the same inputs and rules as POST /predict and
+    save the result as a new assessment. The response is sent only after the
+    assessment is committed; nothing is saved if anything fails. Earlier
+    assessments are never changed, and no intervention is created.
+    """
+
+    # 404 before the model runs; the lock keeps the student from being
+    # deleted until the assessment is committed.
+    assessment_repository.lock_student(db, student_id)
+    result = assess_student(student.model_dump())          # the only model call
+    saved = assessment_repository.create_assessment(db, student_id, result)   # commits
+    response.headers["Location"] = f"/assessments/{saved.id}"
+    return {**result, "assessment_id": saved.id, "student_id": saved.student_id,
+            "assessment_date": saved.assessment_date, "assessment_note": ASSESSMENT_NOTE}
+
+
 app.include_router(students_router)
+app.include_router(assessments_router)
