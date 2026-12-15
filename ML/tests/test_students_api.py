@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from API import main as api
 from API.db import database
 from API.db.database import get_db
-from API.schemas import SEMESTERS, STUDENT_EXAMPLE
+from API.schemas import PG_BIGINT_MAX, SEMESTERS, STUDENT_EXAMPLE
 
 
 VALID = dict(STUDENT_EXAMPLE)
@@ -158,6 +158,43 @@ def test_invalid_uuid_is_422(client, method, bad_id):
 ])
 def test_invalid_list_parameters_are_422(client, query, field):
     assert_422(client.get(f"/students?{query}"), field)
+
+
+def test_offset_is_limited_to_what_postgresql_accepts(client):
+    # A larger OFFSET made PostgreSQL fail with "bigint out of range" (500).
+    assert_422(client.get(f"/students?offset={PG_BIGINT_MAX + 1}"), "offset", "less_than_equal")
+    assert_422(client.get("/students?offset=100000000000000000000"), "offset", "less_than_equal")
+
+
+@pytest.mark.parametrize("field", ["student_code", "name", "department"])
+def test_nul_character_is_rejected_on_create_and_update(client, field):
+    # PostgreSQL text cannot contain NUL; it used to reach the database and give a 500.
+    payload = assert_422(client.post("/students", json=body(**{field: "A\u0000B"})), field, "value_error")
+    assert "NUL" in {d["field"]: d for d in payload["detail"]}[field]["message"]
+    assert_422(client.patch(f"/students/{ID}", json={field: "A\u0000B"}), field, "value_error")
+
+
+def test_nul_character_is_rejected_in_the_department_filter(client):
+    assert_422(client.get("/students?department=C%00S"), "department", "value_error")
+
+
+def test_database_data_error_is_422_without_details(client, monkeypatch, caplog):
+    # Safety net: a value that passes validation but PostgreSQL rejects.
+    from sqlalchemy.exc import DataError
+    from API import students as student_routes
+
+    class DriverError(Exception):
+        pass
+
+    def reject(*args, **kwargs):
+        raise DataError("SELECT secret_statement", {"p": "secret-value"}, DriverError("secret detail"))
+
+    monkeypatch.setattr(student_routes.repository, "list_students", reject)
+    response = client.get("/students")
+    assert response.status_code == 422
+    assert response.json() == {"error": "invalid_input",
+                               "message": "A value in the request cannot be stored by the database.", "detail": []}
+    assert "secret" not in response.text
 
 
 # ------------------------------------------------------------

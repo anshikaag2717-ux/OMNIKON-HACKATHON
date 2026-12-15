@@ -403,6 +403,43 @@ def test_failed_operation_rolls_back(engine, committing, monkeypatch):
     assert Session.commit is original_commit
 
 
+def test_patch_of_a_student_deleted_meanwhile_is_404(engine, committing, monkeypatch):
+    # The row is loaded, then deleted by another connection before the UPDATE
+    # is committed. This used to raise StaleDataError (500).
+    client, factory = committing
+    student = create(client, "PGTEST-RACE")
+    original = repository.get_student
+
+    def load_then_delete_elsewhere(session, student_id):
+        loaded = original(session, student_id)
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM students WHERE id = :id"), {"id": student_id})
+        return loaded
+
+    monkeypatch.setattr(repository, "get_student", load_then_delete_elsewhere)
+    response = client.patch(f"/students/{student['id']}", json={"name": "Renamed"})
+
+    assert_error(response, 404, "not_found")
+    with factory() as session:
+        assert session.get(Student, uuid.UUID(student["id"])) is None
+    assert engine.pool.checkedout() == 0
+
+
+def test_largest_accepted_offset_works(client):
+    from API.schemas import PG_BIGINT_MAX
+    create(client, "S-0001")
+    response = client.get(f"/students?offset={PG_BIGINT_MAX}")
+    assert response.status_code == 200, response.text
+    assert response.json()["items"] == [] and response.json()["total"] == 1
+
+
+def test_postgresql_rejects_nul_so_validation_must(db):
+    # Evidence for the NUL validation rule: the database itself cannot handle it.
+    from sqlalchemy.exc import DataError
+    with pytest.raises(DataError):
+        repository.list_students(db, limit=1, offset=0, department="C\x00S")
+
+
 def test_committed_changes_persist_and_updated_at_advances(committing):
     client, factory = committing
     created = create(client, "PGTEST-COMMIT")

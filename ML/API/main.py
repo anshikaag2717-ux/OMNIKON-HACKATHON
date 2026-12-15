@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy.exc import InterfaceError, OperationalError
+from sqlalchemy.exc import DataError, InterfaceError, OperationalError
 
 
 # ============================================================
@@ -202,6 +202,15 @@ async def student_has_history(request: Request, exc: StudentHasHistory):
         "Deleting the student would delete that history, so the request was refused.",
         [{"field": "student_id", "message": "Student has related records.", "type": "has_history"}],
     )
+
+
+@app.exception_handler(DataError)
+async def database_rejected_value(request: Request, exc: DataError):
+    # A value passed validation but PostgreSQL cannot store or compare it.
+    # Validation should prevent this; the cause is logged, not returned.
+    logger.warning("Database rejected a value on %s %s: %s", request.method, request.url.path,
+                   type(exc.orig).__name__)
+    return _error(422, "invalid_input", "A value in the request cannot be stored by the database.")
 
 
 @app.exception_handler(database.DatabaseConfigError)

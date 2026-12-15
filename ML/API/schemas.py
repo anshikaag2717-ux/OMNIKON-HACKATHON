@@ -316,7 +316,7 @@ class ModelInfoResponse(_Strict):
 # Department is free text (non-empty): the model's five departments are not
 # imposed on student records.
 
-from pydantic import StringConstraints, model_validator  # noqa: E402
+from pydantic import AfterValidator, StringConstraints, model_validator  # noqa: E402
 
 from .db.models import ENROLLMENT_YEAR_RANGE, Student  # noqa: E402
 from .db.schemas import StudentRead  # noqa: E402,F401  (response model for a student)
@@ -326,10 +326,23 @@ def _column_length(name):
     return Student.__table__.c[name].type.length
 
 
+# PostgreSQL's largest integer (bigint): the database cannot use a larger OFFSET.
+PG_BIGINT_MAX = 2**63 - 1
+
+
+def _no_nul(value):
+    # PostgreSQL text columns cannot store the NUL character; reject it here
+    # instead of letting the database fail with a 500.
+    if "\x00" in value:
+        raise ValueError("Text must not contain the NUL character (\\u0000)")
+    return value
+
+
 def _text(name, description):
     return Annotated[
         str,
         StringConstraints(strict=True, strip_whitespace=True, min_length=1, max_length=_column_length(name)),
+        AfterValidator(_no_nul),
         Field(description=description),
     ]
 
@@ -402,7 +415,7 @@ class StudentListParams(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     limit: int = Field(50, ge=1, le=200, description="Page size (1-200).")
-    offset: int = Field(0, ge=0, description="Number of students to skip.")
+    offset: int = Field(0, ge=0, le=PG_BIGINT_MAX, description="Number of students to skip.")
     department: Optional[Department] = Field(None, description="Only this department (exact match).")
     semester: Optional[Semester] = Field(None, description="Only this year of study.")
 

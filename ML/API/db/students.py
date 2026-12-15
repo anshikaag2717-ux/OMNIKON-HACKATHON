@@ -16,6 +16,7 @@ Deletion policy
 
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.exc import StaleDataError
 
 from .models import Intervention, RiskAssessment, Student
 
@@ -104,7 +105,13 @@ def update_student(session, student_id, changes):
     student = get_student(session, student_id)
     for field, value in changes.items():
         setattr(student, field, value)
-    return _commit(session, student)
+    try:
+        return _commit(session, student)
+    except StaleDataError:
+        # The student was deleted by another request after we loaded it:
+        # the UPDATE matched no row. Same answer as if it had never existed.
+        session.rollback()
+        raise StudentNotFound() from None
 
 
 def related_record_counts(session, student_id):

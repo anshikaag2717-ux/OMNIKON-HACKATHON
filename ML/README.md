@@ -483,9 +483,9 @@ With `DATABASE_URL` configured and the migrations applied, the API manages stude
 | `semester` | one of `Year 1`, `Year 2`, `Year 3`, `Year 4`: the categories the model's `Semester` input uses (`models/feature_metadata.json`) |
 | `enrollment_year` | whole number 1900-2100 (the database constraint); strings such as `"2025"` are rejected |
 
-Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
+Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
 
-**Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (≥ 0, default 0), `department` and `semester` (exact match after trimming; both may be combined). Results are always ordered by `student_code`, then `id`, so pages are stable. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422.
+**Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (0 to 9223372036854775807, PostgreSQL's largest integer; default 0), `department` and `semester` (exact match after trimming; both may be combined). Results are always ordered by `student_code`, then `id`, so pages are stable. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422.
 
 **Deletion policy**: a student who has any risk assessment or intervention is **not deleted**; the API answers 409 and keeps everything. (The database itself would cascade the delete; the API refuses so history is never removed by accident.) The check locks the student's row, so a concurrent assessment insert cannot slip in between check and delete.
 
@@ -582,6 +582,8 @@ Invalid fields (422; blank code, unknown semester, year out of range, unknown `g
 
 Empty `PATCH` body (422): `"detail": [{"field": null, "message": "Value error, Send at least one field to update.", "type": "value_error"}]`.
 
+A value that passes validation but that PostgreSQL still rejects (a safety net; validation should prevent it): 422 `invalid_input`, message `A value in the request cannot be stored by the database.`, empty `detail`. If a student is deleted while a `PATCH` to it is in progress, the `PATCH` gets the 404 above.
+
 Database not configured or unreachable (503, `"error": "database_unavailable"`; the cause is logged on the server, not returned). Because the database session is opened before the body is validated, a request to a student endpoint gets this 503 even if its body is also invalid.
 
 ### 1. Install PostgreSQL and create the databases
@@ -634,7 +636,7 @@ python -m pytest ML/tests -m "not postgres"
 * `tests/test_db_models.py` needs no server: model definitions, constraints, configuration, session lifecycle, Pydantic views, migration script.
 * `tests/test_db_postgres.py` needs PostgreSQL: it **drops and rebuilds the schema** of `TEST_DATABASE_URL` with the migrations (the database name must contain `test`), runs upgrade/downgrade cycles, checks that models and migrated schema match, and checks that PostgreSQL enforces every constraint, foreign key, cascade and default. Each data test runs in a rolled-back transaction.
 * `tests/test_students_api.py` needs no server: Student request validation, invalid UUIDs, error format, 503 when the database is missing or unreachable, and that prediction works without a database.
-* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update, duplicate codes, 404s, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
+* `tests/test_students_postgres.py` needs PostgreSQL: create, retrieve, list, pagination, filters, full and partial update (including one racing a delete), duplicate codes, 404s, the deletion policy (including a concurrent insert), rollback after failures, and that every database connection is returned to the pool. Test rows that must be committed use the `PGTEST-` prefix and are removed afterwards.
 * If `TEST_DATABASE_URL` is not set, those tests are **skipped and reported as not run**; if it is set but the server is unreachable, they **fail**. SQLite is never used as a substitute.
 
 ---
