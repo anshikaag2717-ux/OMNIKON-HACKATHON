@@ -197,6 +197,48 @@ def test_database_data_error_is_422_without_details(client, monkeypatch, caplog)
     assert "secret" not in response.text
 
 
+class _DriverError(Exception):
+    def __init__(self, sqlstate):
+        super().__init__("secret driver detail")
+        self.sqlstate = sqlstate
+
+
+def _raise_programming_error(sqlstate):
+    from sqlalchemy.exc import ProgrammingError
+
+    def fail(*args, **kwargs):
+        raise ProgrammingError("SELECT secret_statement", {}, _DriverError(sqlstate))
+    return fail
+
+
+@pytest.mark.parametrize("sqlstate", ["42P01", "42703"])          # undefined table / column
+def test_missing_schema_is_503_with_a_hint_in_the_log(client, monkeypatch, caplog, sqlstate):
+    import logging
+    from API import students as student_routes
+
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    monkeypatch.setattr(student_routes.repository, "list_students", _raise_programming_error(sqlstate))
+    with caplog.at_level(logging.ERROR, logger="student_root"):
+        response = client.get("/students")
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "database_unavailable",
+                               "message": "The database is not available. Try again later.", "detail": []}
+    assert "secret" not in response.text
+    assert "alembic upgrade head" in caplog.text
+
+
+def test_other_programming_errors_stay_500(client, monkeypatch):
+    # e.g. a syntax error is a bug in our SQL, not a setup problem.
+    from API import students as student_routes
+
+    monkeypatch.setattr(student_routes.repository, "list_students", _raise_programming_error("42601"))
+    response = client.get("/students")
+    assert response.status_code == 500
+    assert response.json() == {"error": "internal_error", "message": "An unexpected error occurred.", "detail": []}
+    assert "secret" not in response.text
+
+
 # ------------------------------------------------------------
 # Database not available
 # ------------------------------------------------------------

@@ -241,7 +241,7 @@ The tests check reproducibility (data split, live model, archived original), tha
 
 ## API
 
-The backend runs as a FastAPI application (`ML/API/`). It loads the model once at startup and exposes three endpoints.
+The backend runs as a FastAPI application (`ML/API/`). It loads the model once at startup and exposes three prediction endpoints (`GET /`, `GET /model-info`, `POST /predict`), which need no database, and five [Student API](#student-api-stage-2) endpoints, which do.
 
 ### Configuration
 
@@ -584,7 +584,7 @@ Empty `PATCH` body (422): `"detail": [{"field": null, "message": "Value error, S
 
 A value that passes validation but that PostgreSQL still rejects (a safety net; validation should prevent it): 422 `invalid_input`, message `A value in the request cannot be stored by the database.`, empty `detail`. If a student is deleted while a `PATCH` to it is in progress, the `PATCH` gets the 404 above.
 
-Database not configured or unreachable (503, `"error": "database_unavailable"`; the cause is logged on the server, not returned). Because the database session is opened before the body is validated, a request to a student endpoint gets this 503 even if its body is also invalid.
+Database not configured, unreachable, or migrations not applied (503, `"error": "database_unavailable"`; the cause is logged on the server, not returned; for missing tables the log says to run `alembic upgrade head`). Because the database session is opened before the body is validated, a request to a student endpoint gets this 503 even if its body is also invalid.
 
 ### 1. Install PostgreSQL and create the databases
 

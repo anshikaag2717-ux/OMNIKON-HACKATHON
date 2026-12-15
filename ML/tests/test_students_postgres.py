@@ -425,6 +425,20 @@ def test_patch_of_a_student_deleted_meanwhile_is_404(engine, committing, monkeyp
     assert engine.pool.checkedout() == 0
 
 
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_unmigrated_database_is_503_not_500(client, db, method):
+    # Real PostgreSQL error for a database whose migrations were not applied:
+    # point this transaction at an empty schema (all rolled back afterwards).
+    # One request per test: the error aborts the shared test transaction.
+    db.execute(text("CREATE SCHEMA pgtest_unmigrated"))
+    db.execute(text("SET LOCAL search_path TO pgtest_unmigrated"))
+
+    kwargs = {"json": student_body("S-0001")} if method == "post" else {}
+    response = getattr(client, method)("/students", **kwargs)
+    assert_error(response, 503, "database_unavailable")
+    assert "relation" not in response.text
+
+
 def test_largest_accepted_offset_works(client):
     from API.schemas import PG_BIGINT_MAX
     create(client, "S-0001")

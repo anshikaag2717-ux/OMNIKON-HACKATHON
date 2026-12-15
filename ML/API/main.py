@@ -19,7 +19,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import ValidationError
-from sqlalchemy.exc import DataError, InterfaceError, OperationalError
+from sqlalchemy.exc import DataError, InterfaceError, OperationalError, ProgrammingError
 
 
 # ============================================================
@@ -226,6 +226,23 @@ async def database_unreachable(request: Request, exc):
     logger.error("Database error on %s %s: %s", request.method, request.url.path, type(exc.orig).__name__,
                  exc_info=exc)
     return _error(503, "database_unavailable", "The database is not available. Try again later.")
+
+
+# PostgreSQL error codes meaning the tables/columns the code expects are not
+# there: the migrations were not applied (or are behind the code).
+_SCHEMA_MISSING = {"42P01": "undefined_table", "42703": "undefined_column"}
+
+
+@app.exception_handler(ProgrammingError)
+async def database_programming_error(request: Request, exc: ProgrammingError):
+    sqlstate = getattr(exc.orig, "sqlstate", None)
+    if sqlstate in _SCHEMA_MISSING:
+        logger.error("Database schema missing or out of date on %s %s (%s): run 'alembic upgrade head' "
+                     "from ML/", request.method, request.url.path, _SCHEMA_MISSING[sqlstate])
+        return _error(503, "database_unavailable", "The database is not available. Try again later.")
+    # Any other ProgrammingError is a bug in our SQL: same as an unexpected error.
+    logger.error("Unhandled error on %s %s", request.method, request.url.path, exc_info=exc)
+    return _error(500, "internal_error", "An unexpected error occurred.")
 
 
 @app.middleware("http")
