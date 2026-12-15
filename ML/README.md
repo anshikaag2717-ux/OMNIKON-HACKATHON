@@ -32,22 +32,25 @@ JSON Response
 
 The system produces:
 
-* **Risk probability**
-* **Risk percentage**
-* **Risk level**
-* **Risk-increasing factors**
-* **Risk-reducing factors**
+* **Relative risk percentile**: how the student ranks against the reference students (a ranking, not a probability)
+* **Risk level / band**: High priority, Elevated or Standard, based on advisor capacity
+* **Risk probability and percentage**: the model's estimated dropout probability on the benchmark dataset
+* **Risk-increasing factors** and **risk-reducing factors**, each with a direction and a plain-language explanation
 * **Recommendations based on the risk factors**
+
+> The model (v2.0.0) is trained on a benchmark dataset of unverified provenance. Its outputs demonstrate an advisor-triage workflow; they are not suitable for real decisions about students. See [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
 
 ### Risk Levels
 
-| Probability     | Risk Level |
-| --------------- | ---------- |
-| `< 0.40`        | Low        |
-| `0.40 - < 0.60` | Medium     |
-| `≥ 0.60`        | High       |
+Bands are defined by **advisor capacity**: students are ranked by score, and the cut-offs separate the top 10% and top 30% of the reference students (cross-validated training scores).
 
-The final prediction threshold used by the system is **0.60**.
+| Risk level | Label | Policy | Score cut-off | Observed dropout rate (test split) |
+| ---------- | ----- | ------ | ------------- | ---------------------------------- |
+| High | High priority | top 10% | ≥ 0.583 | 71.9% |
+| Medium | Elevated | next 20% | ≥ 0.299 | 42.5% |
+| Low | Standard | remaining 70% | < 0.299 | 10.9% |
+
+The cut-offs live in `models/risk_bands.json`, written by `train.py`. "Low" is not "safe": about one in three dropouts in the test split fell in the Low band.
 
 ---
 
@@ -63,15 +66,25 @@ ML/
 │   └── eda_summary.csv
 │
 ├── docs/
-│   └── MODEL_CARD.md         dataset, preprocessing, model and evaluation details
+│   └── MODEL_CARD.md         dataset, preprocessing, model, evaluation, fairness
+│
+├── experiments/
+│   └── m1_experiments.py     evidence for the M1 design (features, calibration, subgroup)
 │
 ├── models/
-│   └── dropout_model.joblib  the model the API uses
+│   ├── dropout_model.joblib  the live model (v2) the API uses
+│   ├── feature_metadata.json inputs, valid values, training statistics, labels
+│   ├── risk_bands.json       band cut-offs and percentile reference
+│   └── archive/
+│       └── dropout_model_v1.joblib  the original model, kept for comparison
 │
 ├── reports/
-│   └── evaluation_report.json  machine-readable metrics written by train.py
+│   ├── evaluation_report.json  final model evaluation, written by train.py
+│   ├── m1_experiments.json     experiment results
+│   └── figures/                reliability curves, score distribution
 │
 ├── src/
+│   ├── model_service.py      loads artifacts once; validation, scoring, explanations
 │   ├── predict.py
 │   ├── Explain_model.py
 │   ├── explain.py
@@ -81,7 +94,7 @@ ML/
 │
 ├── tests/                    automated tests (pytest)
 │
-├── train.py                  reproducible training script
+├── train.py                  reproducible training, evaluation and promotion
 ├── eda.ipynb                 exploratory data analysis
 ├── training.ipynb            original training/model-comparison notebook
 ├── requirements.txt          runtime dependencies (API + train.py)
@@ -94,19 +107,21 @@ File and folder names are case-sensitive on Linux and macOS (and in Python impor
 
 Handles the actual prediction.
 
-* Loads `dropout_model.joblib`
-* Accepts raw student data
-* Returns dropout probability
-* Determines the risk level
+* Validates the student data (see below) through `model_service.py`
+* Returns the estimated dropout probability, relative risk percentile and risk band
+* Raises `model_service.InvalidStudentData`, listing every problem, for data that cannot be scored: a missing required value, a wrong type, an out-of-range number (e.g. GPA outside 0-4), or an unknown category (e.g. "Computer Science" instead of "CS")
+
+### `src/model_service.py`
+
+The single place where the model, `feature_metadata.json` and `risk_bands.json` are loaded (once per process). It validates inputs, scores students and computes explanations. Gender is not a model input; it is accepted in requests but ignored.
 
 ### `src/Explain_model.py`
 
-Handles model explainability using the trained Logistic Regression model.
+Explains a prediction using the Logistic Regression coefficients.
 
-* Calculates feature contributions
-* Identifies factors that increase risk
-* Identifies factors that reduce risk
-* Converts model feature names into human-readable labels
+* Each factor states the input, the direction, and the comparison, e.g. *"GPA (1.5 on a 0-4 scale) is below the training average (2.31); lower values are associated with higher predicted risk."*
+* Categorical inputs are compared with the average student, so one-hot encoding cannot produce misleading directions, and encoded column names are never shown
+* Factors are described as associations, not causes
 
 ### `src/explain.py`
 
@@ -185,15 +200,26 @@ The final prediction system uses the trained model saved in:
 models/dropout_model.joblib
 ```
 
+The current model is **v2.0.0** (M1): Logistic Regression without Gender, without the redundant `Semester_GPA`/`CGPA` columns, and without class weighting, so its probabilities are calibrated. On the held-out test split it ranks students as well as the original model (ROC-AUC 0.8205 vs 0.8204) while its probabilities are far more reliable (Brier score 0.134 vs 0.174). The evidence is in [`docs/MODEL_CARD.md`](docs/MODEL_CARD.md).
+
 ### Re-training the model
 
-`train.py` rebuilds the Logistic Regression model exactly as the notebook did, with the same data split, and writes every evaluation number to `reports/evaluation_report.json`. From the project root:
+From the project root:
 
 ```bash
-python ML/train.py --require-match
+python ML/experiments/m1_experiments.py   # optional: regenerate the design evidence and figures
+python ML/train.py --require-match        # retrain, evaluate, confirm it equals the live model
 ```
 
-The new model is saved to `ML/models/candidate/dropout_model.joblib`, **not** over the live model. The script compares it with `ML/models/dropout_model.joblib` and prints whether they match; `--require-match` makes it fail if they do not. Replacing the live model is a deliberate, manual step.
+`train.py` uses the same fixed data split, makes every modelling choice from cross-validated training data, evaluates once on the test split, and writes `reports/evaluation_report.json`. The new model, feature metadata and risk bands are saved to `ML/models/candidate/`, **not** over the live files. `--require-match` fails if the candidate differs from the live model.
+
+To install a newly trained model:
+
+```bash
+python ML/train.py --promote
+```
+
+This installs the candidate only if every promotion check passes (Gender not an input, ROC-AUC not worse than the original by more than 0.005, better Brier score and log loss, sensible risk bands), and archives the current live model first.
 
 ### Running the tests
 
@@ -202,7 +228,7 @@ pip install -r ML/requirements-dev.txt
 python -m pytest ML/tests
 ```
 
-The tests check that the data split is reproducible, that the saved model loads and matches a freshly trained one, and that `/predict` still returns the documented example result.
+The tests check reproducibility (data split, live model, archived original), that Gender is absent and has no effect, prediction consistency, calibration, risk bands, explanation directions, input validation, and that `/predict` still works.
 
 ---
 
@@ -268,28 +294,33 @@ POST /predict
 
 ## Example Response
 
+Actual response from model v2.0.0 for the request above (lists shortened to their first entries):
+
 ```json
 {
-  "risk_probability": 0.9351,
-  "risk_percentage": 93.51,
+  "risk_probability": 0.8199,
+  "risk_percentage": 81.99,
   "risk_level": "High",
   "risk_factors": [
     {
       "factor": "GPA",
+      "feature": "GPA",
       "effect": "increases risk",
-      "importance": "moderate"
-    },
-    {
-      "factor": "Assignment delays",
-      "effect": "increases risk",
-      "importance": "moderate"
+      "direction": "below average",
+      "importance": "moderate",
+      "contribution": 0.9105,
+      "detail": "GPA (1.5 on a 0-4 scale) is below the training average (2.31 on a 0-4 scale); lower values are associated with higher predicted risk."
     }
   ],
   "risk_reducing_factors": [
     {
-      "factor": "No part-time job",
+      "factor": "Parent education: master's",
+      "feature": "Parental_Education",
       "effect": "reduces risk",
-      "importance": "weak"
+      "direction": "Master",
+      "importance": "weak",
+      "contribution": -0.1271,
+      "detail": "Parent education: master's: in the training data this group is associated with lower predicted risk than the average student."
     }
   ],
   "recommendations": [
@@ -300,9 +331,23 @@ POST /predict
       "description": "Provide targeted academic mentoring and subject-specific support.",
       "priority": "High"
     }
-  ]
+  ],
+  "relative_risk_percentile": 98.6,
+  "risk_band_label": "High priority",
+  "suggested_action": "Contact proactively: advisor outreach recommended.",
+  "model_version": "2.0.0",
+  "input_warnings": [
+    "Travel_Time_Minutes=80 is outside the training data range (5-74.9); the prediction is an extrapolation"
+  ],
+  "imputed_inputs": [],
+  "interpretation_note": "risk_probability is the model's estimated dropout probability on a benchmark dataset of unverified provenance. relative_risk_percentile is a ranking against the reference students, not a probability. Neither is a decision about a student.",
+  "explanation_note": "Factors describe how this student's inputs compare with the average training student and how the model associates them with risk. They are statistical associations, not causes."
 }
 ```
+
+The first six fields are the same as before M1; the rest were added. `Gender` is still accepted in the request but is ignored by the model.
+
+> **Known gap (planned for M2):** the API route does not yet turn invalid model inputs into a 422 response. A request that passes the API's type checks but uses an unknown category (e.g. `"Department": "Computer Science"`) currently returns HTTP 500.
 
 ---
 

@@ -1,0 +1,299 @@
+{
+  "model_version": "2.0.0",
+  "description": "M1 model: Gender removed; Semester_GPA and CGPA removed (redundant with GPA); unweighted Logistic Regression so the predicted probabilities are calibrated.",
+  "model_inputs": [
+    "Age",
+    "Family_Income",
+    "Study_Hours_per_Day",
+    "Attendance_Rate",
+    "Assignment_Delay_Days",
+    "Travel_Time_Minutes",
+    "Stress_Index",
+    "GPA",
+    "Internet_Access",
+    "Part_Time_Job",
+    "Scholarship",
+    "Semester",
+    "Department",
+    "Parental_Education"
+  ],
+  "numeric_features": [
+    {
+      "name": "Age",
+      "label": "Age",
+      "unit": "years",
+      "valid_range": [
+        14,
+        80
+      ],
+      "training_range": [
+        17.0,
+        29.5
+      ],
+      "training_mean": 21.011713,
+      "training_std": 2.139599,
+      "imputation_value": 21.0,
+      "missing_allowed": false
+    },
+    {
+      "name": "Family_Income",
+      "label": "Family income",
+      "unit": "",
+      "valid_range": [
+        0,
+        10000000
+      ],
+      "training_range": [
+        25000.0,
+        259577.0
+      ],
+      "training_mean": 37887.061875,
+      "training_std": 20121.913082,
+      "imputation_value": 29648.0,
+      "missing_allowed": true
+    },
+    {
+      "name": "Study_Hours_per_Day",
+      "label": "Study hours",
+      "unit": "hours/day",
+      "valid_range": [
+        0,
+        24
+      ],
+      "training_range": [
+        0.5,
+        8.98
+      ],
+      "training_mean": 4.01678,
+      "training_std": 1.265266,
+      "imputation_value": 4.01,
+      "missing_allowed": true
+    },
+    {
+      "name": "Attendance_Rate",
+      "label": "Attendance",
+      "unit": "%",
+      "valid_range": [
+        0,
+        100
+      ],
+      "training_range": [
+        41.4,
+        100.0
+      ],
+      "training_mean": 81.757775,
+      "training_std": 8.213317,
+      "imputation_value": 81.9,
+      "missing_allowed": false
+    },
+    {
+      "name": "Assignment_Delay_Days",
+      "label": "Assignment delays",
+      "unit": "days",
+      "valid_range": [
+        0,
+        365
+      ],
+      "training_range": [
+        0.0,
+        8.0
+      ],
+      "training_mean": 1.787875,
+      "training_std": 1.342899,
+      "imputation_value": 2.0,
+      "missing_allowed": false
+    },
+    {
+      "name": "Travel_Time_Minutes",
+      "label": "Travel time",
+      "unit": "minutes",
+      "valid_range": [
+        0,
+        600
+      ],
+      "training_range": [
+        5.0,
+        74.9
+      ],
+      "training_mean": 30.290588,
+      "training_std": 11.958097,
+      "imputation_value": 30.3,
+      "missing_allowed": false
+    },
+    {
+      "name": "Stress_Index",
+      "label": "Stress level",
+      "unit": "on a 1-10 scale",
+      "valid_range": [
+        1,
+        10
+      ],
+      "training_range": [
+        1.0,
+        10.0
+      ],
+      "training_mean": 5.519363,
+      "training_std": 1.730858,
+      "imputation_value": 5.5,
+      "missing_allowed": true
+    },
+    {
+      "name": "GPA",
+      "label": "GPA",
+      "unit": "on a 0-4 scale",
+      "valid_range": [
+        0,
+        4
+      ],
+      "training_range": [
+        0.0,
+        4.0
+      ],
+      "training_mean": 2.309245,
+      "training_std": 1.062097,
+      "imputation_value": 2.34,
+      "missing_allowed": false
+    }
+  ],
+  "categorical_features": [
+    {
+      "name": "Internet_Access",
+      "label": "Internet access",
+      "categories": [
+        "No",
+        "Yes"
+      ],
+      "category_labels": {
+        "No": "No internet access",
+        "Yes": "Has internet access"
+      },
+      "training_frequency": {
+        "No": 0.122125,
+        "Yes": 0.877875
+      },
+      "imputation_value": "Yes",
+      "missing_allowed": false
+    },
+    {
+      "name": "Part_Time_Job",
+      "label": "Part-time job",
+      "categories": [
+        "No",
+        "Yes"
+      ],
+      "category_labels": {
+        "No": "No part-time job",
+        "Yes": "Part-time job"
+      },
+      "training_frequency": {
+        "No": 0.6,
+        "Yes": 0.4
+      },
+      "imputation_value": "No",
+      "missing_allowed": false
+    },
+    {
+      "name": "Scholarship",
+      "label": "Scholarship",
+      "categories": [
+        "No",
+        "Yes"
+      ],
+      "category_labels": {
+        "No": "No scholarship",
+        "Yes": "Scholarship"
+      },
+      "training_frequency": {
+        "No": 0.653125,
+        "Yes": 0.346875
+      },
+      "imputation_value": "No",
+      "missing_allowed": false
+    },
+    {
+      "name": "Semester",
+      "label": "Year of study",
+      "categories": [
+        "Year 1",
+        "Year 2",
+        "Year 3",
+        "Year 4"
+      ],
+      "category_labels": {
+        "Year 1": "Year 1 student",
+        "Year 2": "Year 2 student",
+        "Year 3": "Year 3 student",
+        "Year 4": "Year 4 student"
+      },
+      "training_frequency": {
+        "Year 1": 0.243375,
+        "Year 2": 0.253625,
+        "Year 3": 0.252875,
+        "Year 4": 0.250125
+      },
+      "imputation_value": "Year 2",
+      "missing_allowed": false
+    },
+    {
+      "name": "Department",
+      "label": "Department",
+      "categories": [
+        "Arts",
+        "Business",
+        "CS",
+        "Engineering",
+        "Science"
+      ],
+      "category_labels": {
+        "Arts": "Arts department",
+        "Business": "Business department",
+        "CS": "CS department",
+        "Engineering": "Engineering department",
+        "Science": "Science department"
+      },
+      "training_frequency": {
+        "Arts": 0.19975,
+        "Business": 0.200125,
+        "CS": 0.197375,
+        "Engineering": 0.194,
+        "Science": 0.20875
+      },
+      "imputation_value": "Science",
+      "missing_allowed": false
+    },
+    {
+      "name": "Parental_Education",
+      "label": "Parental education",
+      "categories": [
+        "Bachelor",
+        "High School",
+        "Master",
+        "PhD"
+      ],
+      "category_labels": {
+        "Bachelor": "Parent education: bachelor's",
+        "High School": "Parent education: high school",
+        "Master": "Parent education: master's",
+        "PhD": "Parent education: PhD"
+      },
+      "training_frequency": {
+        "Bachelor": 0.445375,
+        "High School": 0.30575,
+        "Master": 0.20125,
+        "PhD": 0.047625
+      },
+      "imputation_value": "Bachelor",
+      "missing_allowed": true
+    }
+  ],
+  "excluded_columns": {
+    "Student_ID": "identifier, not a student characteristic",
+    "Gender": "removed to avoid using a protected attribute; used only for the fairness audit",
+    "Semester_GPA": "almost identical to GPA/CGPA (correlation 0.96-0.999); adds no predictive value",
+    "CGPA": "almost identical to GPA/Semester_GPA (correlation 0.96-0.999); adds no predictive value"
+  },
+  "ignored_request_fields": [
+    "Gender"
+  ],
+  "explanation_method": "Per-feature contribution to the log-odds relative to the average training student: coefficient x standardised value for numeric features; the student's category coefficient minus the frequency-weighted average category coefficient for categorical features."
+}
