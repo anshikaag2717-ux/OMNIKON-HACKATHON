@@ -1037,6 +1037,8 @@ http://127.0.0.1:8000/docs
 
 Use `POST /predict` to send student data and receive the complete risk assessment, and `GET /model-info` to see which inputs and values are accepted. See [API](#api) for details.
 
+The advisor dashboard (React frontend), demo data seeding and deployment steps are described in the [repository README](../README.md).
+
 ---
 
 ## Architecture
