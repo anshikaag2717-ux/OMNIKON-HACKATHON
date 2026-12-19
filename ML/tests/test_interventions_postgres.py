@@ -636,3 +636,26 @@ def test_sessions_are_returned_to_the_pool(engine, committing):
     client.post(f"/students/{sid}/interventions", json={**VALID, "assessment_id": str(uuid.uuid4())})   # 422
     client.get(f"/interventions/{uuid.uuid4()}")                               # 404
     assert engine.pool.checkedout() == 0
+
+
+# ------------------------------------------------------------
+# Invisible and control characters (review finding M1)
+# ------------------------------------------------------------
+
+def test_invisible_or_control_text_is_never_stored(client, db):
+    sid = new_student(client)
+    for body in [{"description": "\u200b\u200b"}, {"intervention_type": "a\x1b[31mb\nc"},
+                 {"assigned_to": "ADVISOR-01\u200b"}, {"outcome_notes": "\u202eevil"}]:
+        response = client.post(f"/students/{sid}/interventions", json={**VALID, **body})
+        assert_error(response, 422, "invalid_input", next(iter(body)), "text_characters")
+    assert count(db) == 0
+
+    iid = create(client, sid, assigned_to="ADVISOR-01")["id"]
+    assert_error(client.patch(f"/interventions/{iid}", json={"assigned_to": "ADVISOR\u00a001"}),
+                 422, "invalid_input", "assigned_to", "text_characters")
+    assert stored(db, iid).assigned_to == "ADVISOR-01"
+    # Surrounding whitespace (including a no-break space) is trimmed as before;
+    # only characters inside the value are refused.
+    assert patch(client, iid, {"assigned_to": "ADVISOR-01\u00a0"})["assigned_to"] == "ADVISOR-01"
+    # The stored value and the filter value follow the same rules, so they match.
+    assert client.get("/interventions?assigned_to=ADVISOR-01").json()["total"] == 1

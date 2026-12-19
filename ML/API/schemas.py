@@ -617,15 +617,65 @@ DUE_DATE_RANGE = (date(ENROLLMENT_YEAR_RANGE[0], 1, 1), date(ENROLLMENT_YEAR_RAN
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
-def _bounded_text(limit, description):
-    # Same rules as the student text fields (_text): strict string, surrounding
-    # whitespace removed, not blank, NFC, length checked after NFC, no NUL.
+# Characters that are invisible or change how text is displayed. Trimming
+# only removes whitespace, so without these rules a value made of zero-width
+# spaces counts as "not blank", and "ADVISOR-01" followed by an invisible
+# character looks like ADVISOR-01 but never matches the assigned_to filter.
+#   Cc control, Cf format (zero-width, bidi, BOM), Co private use,
+#   Cs surrogates, Cn unassigned, Zl/Zp line and paragraph separators.
+_HIDDEN_CATEGORIES = {"Cc", "Cf", "Co", "Cs", "Cn", "Zl", "Zp"}
+# Long text may contain line breaks and tabs, and the zero-width (non-)joiner,
+# which some scripts (e.g. Devanagari conjuncts) and emoji sequences need.
+_TEXT_ALLOWED = {"\n", "\r", "\t", "\u200c", "\u200d"}
+_VISIBLE_CATEGORIES = ("L", "N", "P", "S")
+
+
+def _visible(value):
+    # Letters, digits, punctuation or symbols: something a reader can see.
+    if not any(unicodedata.category(ch)[0] in _VISIBLE_CATEGORIES for ch in value):
+        raise PydanticCustomError("text_not_visible", "Text must contain at least one visible character")
+    return value
+
+
+def _label_characters(value):
+    # Short labels: no hidden characters and no whitespace except the plain
+    # space (a no-break or ideographic space looks the same but does not match).
+    for ch in value:
+        if ch != " " and (unicodedata.category(ch) in _HIDDEN_CATEGORIES or ch.isspace()):
+            # The character is not repeated: the value may identify a person.
+            raise PydanticCustomError(
+                "text_characters",
+                "Must not contain control, invisible or formatting characters, line breaks, tabs, "
+                "or spaces other than the ordinary space",
+            )
+    return value
+
+
+def _text_characters(value):
+    # Long text: line breaks and tabs are allowed; other hidden characters,
+    # including the bidi overrides that make text display differently from
+    # how it is stored, are not.
+    for ch in value:
+        if ch not in _TEXT_ALLOWED and unicodedata.category(ch) in _HIDDEN_CATEGORIES:
+            raise PydanticCustomError(
+                "text_characters",
+                "Must not contain control, invisible or formatting characters (line breaks and tabs are allowed)",
+            )
+    return value
+
+
+def _bounded_text(limit, description, characters):
+    # Same base rules as the student text fields (_text): strict string,
+    # surrounding whitespace removed, not blank, NFC, length checked after NFC,
+    # no NUL; then the character rule and at least one visible character.
     return Annotated[
         str,
         StringConstraints(strict=True, strip_whitespace=True, min_length=1),
         AfterValidator(_nfc),
         AfterValidator(_max_length(limit)),
         AfterValidator(_no_nul),
+        AfterValidator(characters),
+        AfterValidator(_visible),
         Field(description=description, json_schema_extra={"minLength": 1, "maxLength": limit}),
     ]
 
@@ -647,14 +697,21 @@ def _intervention_column_length(name):
 InterventionType = _bounded_text(
     _intervention_column_length("intervention_type"),
     "Kind of action, free text (e.g. a recommendation type such as academic_support). "
-    "Surrounding spaces are removed.",
+    "Surrounding spaces are removed; one line, no invisible characters.",
+    _label_characters,
 )
-InterventionDescription = _bounded_text(INTERVENTION_DESCRIPTION_MAX, "What will be done. Not blank.")
+InterventionDescription = _bounded_text(
+    INTERVENTION_DESCRIPTION_MAX, "What will be done. Not blank; line breaks and tabs allowed.", _text_characters,
+)
 AssignedTo = _bounded_text(
     _intervention_column_length("assigned_to"),
-    "Advisor responsible (free text, e.g. an advisor code). Synthetic/demo values only.",
+    "Advisor responsible (free text, e.g. an advisor code; one line, no invisible characters). "
+    "Synthetic/demo values only.",
+    _label_characters,
 )
-OutcomeNotes = _bounded_text(INTERVENTION_NOTES_MAX, "What happened. Not blank; never logged.")
+OutcomeNotes = _bounded_text(
+    INTERVENTION_NOTES_MAX, "What happened. Not blank; line breaks and tabs allowed; never logged.", _text_characters,
+)
 DueDate = Annotated[
     date,
     BeforeValidator(_iso_date),

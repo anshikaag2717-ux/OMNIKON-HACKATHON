@@ -242,3 +242,98 @@ def test_openapi_documents_intervention_endpoints(client):
     assert set(paths["/interventions"]) == {"get"}
     assert set(paths["/interventions/{intervention_id}"]) == {"get", "patch"}
     assert "409" in paths["/interventions/{intervention_id}"]["patch"]["responses"]
+
+
+# ------------------------------------------------------------
+# Invisible and control characters (review finding M1)
+# ------------------------------------------------------------
+# Trimming removes only whitespace, so these rules stop values that look
+# blank, or look like another value, from being stored.
+
+LABELS = ["intervention_type", "assigned_to"]
+TEXTS = ["description", "outcome_notes"]
+HIDDEN_ANYWHERE = [
+    "\u200b",        # zero-width space (Cf)
+    "\ufeff",        # byte order mark / zero-width no-break space (Cf)
+    "\u202e",        # right-to-left override (Cf, bidi)
+    "\u2066",        # left-to-right isolate (Cf, bidi)
+    "\u00ad",        # soft hyphen (Cf)
+    "\x1b",          # escape, as in terminal colour codes (Cc)
+    "\x07",          # bell (Cc)
+    "\x85",          # next line (Cc)
+    "\u2028",        # line separator (Zl)
+    "\u2029",        # paragraph separator (Zp)
+    "\ue000",        # private use (Co)
+    "\u0378",        # unassigned (Cn)
+]
+
+
+@pytest.mark.parametrize("field", LABELS + TEXTS)
+@pytest.mark.parametrize("hidden", HIDDEN_ANYWHERE)
+def test_hidden_characters_are_rejected(client, field, hidden):
+    assert_422(create(client, **{field: f"ADVISOR{hidden}01"}), field, "text_characters")
+
+
+@pytest.mark.parametrize("field", LABELS)
+@pytest.mark.parametrize("char", ["\n", "\r", "\t", "\u00a0", "\u3000", "\u2003", "\u200c", "\u200d"])
+def test_labels_are_one_line_with_ordinary_spaces(client, field, char):
+    # A no-break or ideographic space looks like a space but would not match
+    # the assigned_to filter; labels are single-line.
+    assert_422(create(client, **{field: f"ADVISOR{char}01"}), field, "text_characters")
+
+
+@pytest.mark.parametrize("field", TEXTS)
+@pytest.mark.parametrize("value", ["\u200d", "\u200c\u200d", "\u0301\u0301"])
+def test_text_without_visible_characters_is_rejected(client, field, value):
+    # Joiners are allowed inside long text, but never as the whole text.
+    assert_422(create(client, **{field: value}), field, "text_not_visible")
+
+
+@pytest.mark.parametrize("field", LABELS + TEXTS)
+def test_zero_width_only_is_not_accepted_as_text(client, field):
+    response = create(client, **{field: "\u200b\u200b"})
+    assert response.status_code == 422 and field in response.text
+
+
+def test_errors_do_not_echo_hidden_character_values(client):
+    response = create(client, assigned_to="SECRET-ADVISOR\u200b", description="SECRET-TEXT\x1b")
+    assert response.status_code == 422
+    assert "SECRET" not in response.text and "\\u200b" not in response.text
+
+
+def test_assigned_to_filter_uses_the_same_rules(client):
+    for value in ["ADVISOR-01%E2%80%8B", "ADVISOR%C2%A001", "%E2%80%8B"]:
+        assert_422(client.get(f"/interventions?assigned_to={value}"), "assigned_to", "text_characters")
+
+
+@pytest.fixture
+def reaches_database():
+    """A session that raises on first use: a 500 then means validation passed and the route reached it."""
+
+    class Stub:
+        def __getattr__(self, name):
+            raise RuntimeError("stub session reached")
+
+    def stub_db():
+        yield Stub()
+
+    api.app.dependency_overrides[get_db] = stub_db
+    try:
+        with TestClient(api.app, raise_server_exceptions=False) as c:
+            yield c
+    finally:
+        api.app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("assigned_to", "Ana Mu\u00f1oz"),                                       # non-ASCII letters
+    ("assigned_to", "\u0905\u0928\u0940\u0924\u093e \u0936\u0930\u094d\u092e\u093e"),   # Hindi name
+    ("intervention_type", "academic support"),
+    ("description", "Line one\nLine two\twith a tab"),
+    ("description", "\u0915\u094d\u200d\u0937 conjunct with a zero-width joiner"),
+    ("outcome_notes", "\U0001F469\u200d\U0001F4BB pairing session"),          # emoji ZWJ sequence
+    ("outcome_notes", "Met twice.\r\nAgreed a plan."),
+])
+def test_ordinary_text_is_still_accepted(reaches_database, field, value):
+    response = create(reaches_database, **{field: value})
+    assert response.status_code == 500, response.text      # not 422: validation passed, the stub was reached
