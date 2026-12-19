@@ -10,8 +10,14 @@ const KEYS = ["state", "status", "priority", "assigned_to", "due_from", "due_to"
 
 export default function Interventions({ query }) {
   const filters = Object.fromEntries(KEYS.map((k) => [k, query[k] || ""]));
-  const offset = Number(filters.offset) || 0;
+  const offset = Math.max(0, Number(filters.offset) || 0);
   const [advisor, setAdvisor] = useState(filters.assigned_to);
+  // Show the URL's advisor filter in the input when the URL changes from outside.
+  const [seenAdvisor, setSeenAdvisor] = useState(filters.assigned_to);
+  if (seenAdvisor !== filters.assigned_to) {
+    setSeenAdvisor(filters.assigned_to);
+    setAdvisor(filters.assigned_to);
+  }
   const [openId, setOpenId] = useState(null);
   const [followUp, setFollowUp] = useState(null);
 
@@ -60,7 +66,10 @@ export default function Interventions({ query }) {
           {filtered && <Button size="sm" variant="ghost" onClick={() => { setAdvisor(""); navigate("/interventions", { sort: filters.sort }); }}>Clear filters</Button>}
         </div>
 
-        {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <Spinner /> : data.items.length === 0 ? (
+        {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <Spinner /> : data.items.length === 0 && data.total > 0 ? (
+          <EmptyState title="This page is past the last result"
+            action={<Button onClick={() => update({ offset: 0 })}>Go to the first page</Button>} />
+        ) : data.items.length === 0 ? (
           <EmptyState title={filtered ? "No interventions match these filters" : "No interventions yet"}>
             {!filtered && "Create interventions from a student's page or from an assessment's suggested support."}
           </EmptyState>

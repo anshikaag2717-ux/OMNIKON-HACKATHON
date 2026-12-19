@@ -15,7 +15,7 @@ export default function Students({ query }) {
     semester: query.semester || "",
     department: query.department || "",
     sort: query.sort || "code",
-    offset: Number(query.offset) || 0,
+    offset: Math.max(0, Number(query.offset) || 0),
   };
   const [search, setSearch] = useState(filters.q);
   const [department, setDepartment] = useState(filters.department);
@@ -23,16 +23,27 @@ export default function Students({ query }) {
   const debouncedDepartment = useDebounced(department.trim());
   const [creating, setCreating] = useState(query.new === "1");
 
+  // When the URL changes from outside (a link, Back, the sidebar), show its
+  // values in the text inputs (state adjusted during render, as React advises).
+  const [seen, setSeen] = useState({ q: filters.q, department: filters.department });
+  if (seen.q !== filters.q || seen.department !== filters.department) {
+    setSeen({ q: filters.q, department: filters.department });
+    if (filters.q !== search.trim()) setSearch(filters.q);
+    if (filters.department !== department.trim()) setDepartment(filters.department);
+  }
+
   const update = (changes) => navigate("/students", { ...filters, offset: 0, ...changes });
 
-  // Push debounced text inputs into the URL (only when they change, so a
-  // filter reset or a link is never overwritten by an older typed value).
+  // Push each debounced text input into the URL on its own, only when it
+  // changes, so one input never re-applies an older value of the other.
   useEffect(() => {
-    if (debouncedSearch !== filters.q || debouncedDepartment !== filters.department) {
-      update({ q: debouncedSearch, department: debouncedDepartment });
-    }
+    if (debouncedSearch !== filters.q) update({ q: debouncedSearch });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [debouncedSearch, debouncedDepartment]);
+  }, [debouncedSearch]);
+  useEffect(() => {
+    if (debouncedDepartment !== filters.department) update({ department: debouncedDepartment });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [debouncedDepartment]);
 
   const params = {
     limit: LIMIT,
@@ -87,7 +98,10 @@ export default function Students({ query }) {
           )}
         </div>
 
-        {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <Spinner /> : data.items.length === 0 ? (
+        {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <Spinner /> : data.items.length === 0 && data.total > 0 ? (
+          <EmptyState title="This page is past the last result"
+            action={<Button onClick={() => update({ offset: 0 })}>Go to the first page</Button>} />
+        ) : data.items.length === 0 ? (
           filtered ? <EmptyState title="No students match these filters" /> : (
             <EmptyState title="No students yet" action={<Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>}>
               Create a synthetic student record to begin.

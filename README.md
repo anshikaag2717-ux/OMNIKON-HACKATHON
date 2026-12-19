@@ -215,7 +215,7 @@ Serve `frontend/dist/` from any static host. The app uses hash routes (`#/studen
 * **Interventions cannot be reopened** once completed or cancelled (to preserve the completion record); create a follow-up instead.
 * **Pagination is offset-based**: concurrent writes between page requests can move items between pages.
 * **No automated frontend tests**; the frontend is checked by lint, production build and manual end-to-end runs against the real API.
-* **Dates**: "overdue" uses the database server's current date; the browser shows dates in the user's local time zone.
+* **Dates**: the overdue counts and the `state=overdue` filter use the database server's current date, while the "Overdue" badge in the UI uses the browser's local date, so around midnight (or across time zones) the two can briefly disagree. Dates are shown in the user's local time zone.
 
 ---
 

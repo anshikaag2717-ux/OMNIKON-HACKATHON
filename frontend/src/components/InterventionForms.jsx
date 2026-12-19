@@ -176,6 +176,12 @@ function EditorBody({ item, onClose, onChanged, onFollowUp }) {
     setMessage(null);
     try {
       const updated = await api.updateIntervention(item.id, body);
+      if ("status" in body) {
+        // A status change saves only the status: show the stored values again
+        // (discarding unsaved edits, which a closed intervention could not
+        // accept anyway), keeping any notes being typed.
+        setValues((v) => ({ ...toForm(updated), outcome_notes: v.outcome_notes }));
+      }
       setMessage({ kind: "success", text: success });
       onChanged(updated);
     } catch (err) {
@@ -190,7 +196,8 @@ function EditorBody({ item, onClose, onChanged, onFollowUp }) {
     e.preventDefault();
     const original = toForm(item);
     const changes = {};
-    for (const k of EDITABLE) {
+    // A closed intervention accepts only outcome notes (backend lifecycle rule).
+    for (const k of closed ? ["outcome_notes"] : EDITABLE) {
       const next = blankToNull(values[k]);
       const before = blankToNull(original[k]);
       if (next !== before) changes[k] = next;
