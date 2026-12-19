@@ -473,13 +473,15 @@ def test_database_errors_do_not_log_student_data(engine, client, db, caplog, mon
     lock_tx = locker.begin()
     locker.execute(text("LOCK TABLE students IN ACCESS EXCLUSIVE MODE"))
     try:
-        with caplog.at_level(logging.ERROR, logger="student_root"):
+        with caplog.at_level(logging.WARNING, logger="student_root"):
             response = client.post("/students", json=student_body("PRIVATE-CODE-77", name="Private Person Name"))
     finally:
         lock_tx.rollback()
         locker.close()
 
-    assert_error(response, 503, "database_unavailable")
+    # A lock timeout is "busy, try again", not an outage (Stage 4 review L1).
+    assert_error(response, 503, "database_busy")
+    assert response.headers["Retry-After"] == "5"
     assert "LockNotAvailable" in caplog.text                 # the error was logged...
     for value in ("Private Person Name", "PRIVATE-CODE-77"):
         assert value not in caplog.text                       # ...without the student's data

@@ -722,7 +722,8 @@ def test_api_connections_have_a_lock_timeout_and_migrations_do_not(api_engine):
 
 def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, engine, monkeypatch, caplog):
     # L3: a PATCH queued behind a transaction that holds the row gives up
-    # after the lock timeout (shortened here) and answers 503, logged without data.
+    # after the lock timeout (shortened here) and answers 503 database_busy with
+    # Retry-After, logged as a warning without data (review L1: not an outage).
     monkeypatch.setattr(database, "LOCK_TIMEOUT_MS", 300)
     database.dispose_engine()
     monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
@@ -735,7 +736,7 @@ def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, eng
         holder.execute(text("SELECT 1 FROM interventions WHERE id = :id FOR UPDATE"), {"id": iid})
         try:
             started = time.monotonic()
-            with caplog.at_level(logging.ERROR, logger="student_root"):
+            with caplog.at_level(logging.WARNING, logger="student_root"):
                 response = c.patch(f"/interventions/{iid}", json={"status": "completed",
                                                                    "outcome_notes": SECRET_NOTES})
             waited = time.monotonic() - started
@@ -743,9 +744,14 @@ def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, eng
             tx.rollback()
             holder.close()
 
-        assert_error(response, 503, "database_unavailable")
+        payload = assert_error(response, 503, "database_busy")
+        assert "try again in a moment" in payload["message"] and "not available" not in payload["message"]
+        assert response.headers["Retry-After"] == "1"                   # ceil(0.3 s)
         assert waited < 3, waited
         assert "LockNotAvailable" in caplog.text and "PATCH /interventions/{intervention_id}" in caplog.text
+        records = [r for r in caplog.records if r.name.startswith("student_root")]
+        assert [r.levelname for r in records] == ["WARNING"]               # a warning, not an error
+        assert "Traceback" not in caplog.text and "lock wait timed out" in caplog.text
         for secret in [SECRET_NOTES, "SECRET", iid, sid, "PGTEST-LOCKWAIT"]:
             assert secret not in caplog.text, secret
         # Nothing was changed, and the same request succeeds once the lock is gone.

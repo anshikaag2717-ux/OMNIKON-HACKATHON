@@ -372,3 +372,59 @@ def test_repeated_filters_are_not_silently_reduced_to_the_last(client, query):
 def test_single_parameters_still_reach_the_database(reaches_database, path):
     response = reaches_database.get(f"{path}?limit=5&offset=0")
     assert response.status_code == 500, response.text       # passed validation, reached the stub
+
+
+# ------------------------------------------------------------
+# Lock timeout vs. outage (review finding L1 after L3)
+# ------------------------------------------------------------
+
+# Markers for driver/SQL text; kept out of the raising line, because logged
+# tracebacks show source lines (code, not data).
+_DRIVER_TEXT = "driver text with SECRET-ROW-DATA"
+_SQL_TEXT = "SELECT ... SECRET-SQL"
+_SQL_PARAMS = {"p": "SECRET-PARAM"}
+
+
+class _DriverError(Exception):
+    def __init__(self, sqlstate):
+        super().__init__(_DRIVER_TEXT)
+        self.sqlstate = sqlstate
+
+
+def _failing_db(sqlstate):
+    from sqlalchemy.exc import OperationalError
+
+    class Failing:
+        def __getattr__(self, name):
+            raise OperationalError(_SQL_TEXT, _SQL_PARAMS, _DriverError(sqlstate))
+
+    def stub_db():
+        yield Failing()
+
+    return stub_db
+
+
+@pytest.mark.parametrize("sqlstate,status,error,level,retry_after", [
+    ("55P03", 503, "database_busy", "WARNING", "5"),            # lock_not_available
+    ("08006", 503, "database_unavailable", "ERROR", None),      # connection failure
+    ("57P01", 503, "database_unavailable", "ERROR", None),      # server shutting down
+    (None, 503, "database_unavailable", "ERROR", None),
+])
+def test_lock_timeout_is_busy_not_an_outage(monkeypatch, caplog, sqlstate, status, error, level, retry_after):
+    import logging
+
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    api.app.dependency_overrides[get_db] = _failing_db(sqlstate)
+    try:
+        with TestClient(api.app, raise_server_exceptions=False) as c, \
+                caplog.at_level(logging.WARNING, logger="student_root"):
+            response = c.patch(f"/interventions/{ID}", json={"status": "completed"})
+    finally:
+        api.app.dependency_overrides.pop(get_db, None)
+
+    assert response.status_code == status and response.json()["error"] == error
+    assert response.headers.get("Retry-After") == retry_after
+    records = [r for r in caplog.records if r.name.startswith("student_root") and "PATCH" in r.getMessage()]
+    assert [r.levelname for r in records] == [level]
+    assert "PATCH /interventions/{intervention_id}" in caplog.text
+    assert "SECRET" not in caplog.text and "SECRET" not in response.text

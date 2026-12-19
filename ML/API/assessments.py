@@ -33,7 +33,7 @@ from .schemas import (
 def _responses(*codes):
     descriptions = {
         404: "Student or assessment not found", 422: "Invalid input",
-        500: "Unexpected server error", 503: "Database not available",
+        500: "Unexpected server error", 503: "Database not available, or record busy (database_busy, Retry-After)",
     }
     return {code: {"model": ErrorResponse, "description": descriptions[code]} for code in codes}
 
