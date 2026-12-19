@@ -10,7 +10,10 @@ Lifecycle (status)
     in_progress  -> completed, cancelled
     completed, cancelled: closed. A closed intervention cannot be reopened
     (create a new one instead), and only its outcome_notes can still be
-    edited. Sending the current status again is not a transition.
+    edited. A field sent with the value it already has is not a change
+    (so a client may send the whole intervention back): sending the current
+    status again is not a transition, and an unchanged field is not refused
+    on a closed intervention.
 
     completed_at is set by the server (the time of the update that completes
     the intervention) and never by the client. The database requires
@@ -188,6 +191,8 @@ def update_intervention(session, intervention_id, changes):
         session.rollback()
         raise InterventionNotFound()
 
+    # Only real changes count: a field sent with its current value is ignored.
+    changes = {field: value for field, value in changes.items() if getattr(intervention, field) != value}
     current = intervention.status
     requested = changes.get("status", current)
     if requested != current and requested not in TRANSITIONS[current]:

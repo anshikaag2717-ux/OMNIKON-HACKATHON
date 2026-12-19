@@ -109,11 +109,23 @@ def create_db_engine(url=None, **kwargs):
     return create_engine(url, **options)
 
 
+# How long a statement of the API waits for a row or table lock held by
+# another transaction before PostgreSQL gives up (error 55P03, answered as
+# 503 database_unavailable, "try again later"). Without it a request queued
+# behind a stuck transaction would wait, holding its connection, forever.
+# Only the API's own engine uses it; migrations (Alembic) are not limited.
+LOCK_TIMEOUT_MS = 5000
+
+
+def api_engine_options():
+    return {"connect_args": {"options": f"-c lock_timeout={int(LOCK_TIMEOUT_MS)}"}}
+
+
 @lru_cache(maxsize=1)
 def get_engine():
-    """The process-wide engine (connection pool), created on first use."""
+    """The process-wide engine (connection pool) of the API, created on first use."""
 
-    return create_db_engine()
+    return create_db_engine(**api_engine_options())
 
 
 @lru_cache(maxsize=1)

@@ -337,3 +337,38 @@ def reaches_database():
 def test_ordinary_text_is_still_accepted(reaches_database, field, value):
     response = create(reaches_database, **{field: value})
     assert response.status_code == 500, response.text      # not 422: validation passed, the stub was reached
+
+
+# ------------------------------------------------------------
+# Repeated query parameters (review finding L2): every list endpoint
+# ------------------------------------------------------------
+
+LIST_PATHS = ["/students", "/assessments", f"/students/{ID}/assessments", "/interventions",
+              f"/students/{ID}/interventions"]
+
+
+@pytest.mark.parametrize("path", LIST_PATHS)
+@pytest.mark.parametrize("query,names", [
+    ("limit=5&limit=1", ["limit"]),
+    ("offset=0&offset=0", ["offset"]),                      # even with the same value
+    ("limit=1&offset=0&limit=2&offset=1", ["limit", "offset"]),
+    ("zzz=1&zzz=2", ["zzz"]),
+])
+def test_repeated_query_parameters_are_422(client, path, query, names):
+    payload = assert_422(client.get(f"{path}?{query}"), names[0], "duplicate_parameter")
+    assert [d["field"] for d in payload["detail"]] == names
+    assert payload["detail"][0]["message"] == "Query parameter given more than once; send it once."
+
+
+@pytest.mark.parametrize("query", ["status=completed&status=planned", "priority=High&priority=Low",
+                                   "assigned_to=SECRET-A&assigned_to=SECRET-B"])
+def test_repeated_filters_are_not_silently_reduced_to_the_last(client, query):
+    response = client.get(f"/interventions?{query}")
+    assert response.status_code == 422 and "duplicate_parameter" in response.text
+    assert "SECRET" not in response.text                     # values are not repeated
+
+
+@pytest.mark.parametrize("path", LIST_PATHS)
+def test_single_parameters_still_reach_the_database(reaches_database, path):
+    response = reaches_database.get(f"{path}?limit=5&offset=0")
+    assert response.status_code == 500, response.text       # passed validation, reached the stub

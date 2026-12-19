@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from .db import students as repository
 from .db.database import get_db
+from .query import reject_repeated_query_parameters
 from .schemas import ErrorResponse, StudentCreate, StudentList, StudentListParams, StudentRead, StudentUpdate
 
 
@@ -31,6 +32,7 @@ def _responses(*codes):
 router = APIRouter(prefix="/students", tags=["students"])
 
 DB = Annotated[Session, Depends(get_db)]
+SINGLE_VALUES = [Depends(reject_repeated_query_parameters)]   # list parameters take one value each
 
 
 @router.post("", status_code=201, response_model=StudentRead, responses=_responses(409, 422, 500, 503))
@@ -42,7 +44,7 @@ def create_student(student: StudentCreate, response: Response, db: DB):
     return created
 
 
-@router.get("", response_model=StudentList, responses=_responses(422, 500, 503))
+@router.get("", dependencies=SINGLE_VALUES, response_model=StudentList, responses=_responses(422, 500, 503))
 def list_students(params: Annotated[StudentListParams, Query()], db: DB):
     """Students ordered by student_code, filtered by department and/or semester, paginated."""
 

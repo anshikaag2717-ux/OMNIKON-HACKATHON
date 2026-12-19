@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session
 
 from .db import interventions as repository
 from .db.database import get_db
+from .query import reject_repeated_query_parameters
 from .schemas import (
     AllInterventionsParams,
     ErrorResponse,
@@ -46,6 +47,7 @@ def _responses(*codes):
 router = APIRouter(tags=["interventions"])
 
 DB = Annotated[Session, Depends(get_db)]
+SINGLE_VALUES = [Depends(reject_repeated_query_parameters)]   # list parameters take one value each
 
 _SUMMARY_FIELDS = ("id", "student_id", "assessment_id", "intervention_type", "description", "assigned_to",
                    "status", "priority", "created_at", "due_date", "completed_at")
@@ -82,7 +84,7 @@ def create_intervention(student_id: uuid.UUID, intervention: InterventionCreate,
     return _detail(created, code)
 
 
-@router.get("/students/{student_id}/interventions", response_model=InterventionList,
+@router.get("/students/{student_id}/interventions", dependencies=SINGLE_VALUES, response_model=InterventionList,
             responses=_responses(404, 422, 500, 503))
 def list_student_interventions(student_id: uuid.UUID, params: Annotated[InterventionListParams, Query()], db: DB):
     """One student's interventions, newest first. 404 if the student does not exist."""
@@ -91,7 +93,7 @@ def list_student_interventions(student_id: uuid.UUID, params: Annotated[Interven
     return _page(rows, total, params)
 
 
-@router.get("/interventions", response_model=InterventionList, responses=_responses(422, 500, 503))
+@router.get("/interventions", dependencies=SINGLE_VALUES, response_model=InterventionList, responses=_responses(422, 500, 503))
 def list_interventions(params: Annotated[AllInterventionsParams, Query()], db: DB):
     """All interventions, newest first, filterable by student, status, priority, advisor and due date."""
 

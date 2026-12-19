@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from .db import assessments as repository
 from .db.database import get_db
+from .query import reject_repeated_query_parameters
 from .schemas import (
     ASSESSMENT_NOTE,
     AssessmentDetail,
@@ -40,6 +41,7 @@ def _responses(*codes):
 router = APIRouter(tags=["assessments"])
 
 DB = Annotated[Session, Depends(get_db)]
+SINGLE_VALUES = [Depends(reject_repeated_query_parameters)]   # list parameters take one value each
 Params = Annotated[AssessmentListParams, Query()]
 
 
@@ -65,7 +67,7 @@ def _filters(params):
                 model_version=params.model_version)
 
 
-@router.get("/students/{student_id}/assessments", response_model=AssessmentList,
+@router.get("/students/{student_id}/assessments", dependencies=SINGLE_VALUES, response_model=AssessmentList,
             responses=_responses(404, 422, 500, 503))
 def list_student_assessments(student_id: uuid.UUID, params: Params, db: DB):
     """One student's assessment history, newest first. 404 if the student does not exist."""
@@ -74,7 +76,7 @@ def list_student_assessments(student_id: uuid.UUID, params: Params, db: DB):
     return _page(rows, total, params)
 
 
-@router.get("/assessments", response_model=AssessmentList, responses=_responses(422, 500, 503))
+@router.get("/assessments", dependencies=SINGLE_VALUES, response_model=AssessmentList, responses=_responses(422, 500, 503))
 def list_assessments(params: Params, db: DB):
     """All stored assessments, newest first, filterable by risk level and model version."""
 

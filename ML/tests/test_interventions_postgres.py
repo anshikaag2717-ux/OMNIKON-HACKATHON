@@ -413,7 +413,7 @@ def test_sending_the_current_status_is_not_a_transition(client):
 def test_closed_intervention_keeps_its_details(client, db):
     sid = new_student(client)
     aid = new_assessment(client, sid)
-    iid = create(client, sid, outcome_notes="Initial.")["id"]
+    iid = create(client, sid, outcome_notes="Initial.", assigned_to="ADVISOR-01")["id"]
     before = patch(client, iid, {"status": "completed"})
 
     for body in [{"description": "Rewritten"}, {"priority": "Low"}, {"assigned_to": None},
@@ -659,3 +659,96 @@ def test_invisible_or_control_text_is_never_stored(client, db):
     assert patch(client, iid, {"assigned_to": "ADVISOR-01\u00a0"})["assigned_to"] == "ADVISOR-01"
     # The stored value and the filter value follow the same rules, so they match.
     assert client.get("/interventions?assigned_to=ADVISOR-01").json()["total"] == 1
+
+
+# ------------------------------------------------------------
+# Review findings L1 (unchanged fields) and L3 (lock timeout)
+# ------------------------------------------------------------
+
+def test_unchanged_fields_are_accepted_on_a_closed_intervention(client):
+    # L1: a client may send the whole intervention back; only real changes count.
+    sid = new_student(client)
+    aid = new_assessment(client, sid)
+    iid = create(client, sid, assessment_id=aid, due_date="2027-01-15", outcome_notes="Done.")["id"]
+    closed = patch(client, iid, {"status": "completed"})
+
+    editable = {k: closed[k] for k in ("intervention_type", "description", "priority", "status", "assigned_to",
+                                       "due_date", "assessment_id", "outcome_notes")}
+    assert patch(client, iid, editable) == closed                       # everything as it is: 200, no change
+    assert patch(client, iid, {"priority": closed["priority"], "assigned_to": None}) == closed
+    # Real changes are still refused, also when sent together with unchanged ones.
+    payload = assert_error(client.patch(f"/interventions/{iid}", json={**editable, "priority": "Low"}),
+                           409, "conflict")
+    assert [d["field"] for d in payload["detail"]] == ["priority"]
+    assert_error(client.patch(f"/interventions/{iid}", json={"outcome_notes": None}), 409, "conflict",
+                 "outcome_notes", "intervention_closed")
+    # ...and the outcome can still be corrected in the same request.
+    corrected = patch(client, iid, {**editable, "outcome_notes": "Done, confirmed."})
+    assert corrected["outcome_notes"] == "Done, confirmed." and corrected["completed_at"] == closed["completed_at"]
+
+
+def test_unchanged_fields_are_no_op_on_an_open_intervention(client):
+    sid = new_student(client)
+    body = create(client, sid, assigned_to="ADVISOR-01")
+    assert patch(client, body["id"], {"status": "planned", "assigned_to": "ADVISOR-01", "priority": "High"}) == body
+
+
+@pytest.fixture
+def api_engine(engine, monkeypatch):
+    """The API's own engine (database.get_engine) pointed at the test database, with real commits."""
+
+    monkeypatch.setattr(database, "ENV_FILE", database.ML_DIR / "nonexistent.env")
+    monkeypatch.setenv("DATABASE_URL", TEST_URL.render_as_string(hide_password=False))   # env only, never logged
+    api.app.dependency_overrides.pop(get_db, None)
+    database.dispose_engine()
+    try:
+        yield
+    finally:
+        database.dispose_engine()
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM students WHERE student_code LIKE 'PGTEST-%'"))
+
+
+def test_api_connections_have_a_lock_timeout_and_migrations_do_not(api_engine):
+    with database.get_engine().connect() as conn:
+        assert conn.execute(text("SHOW lock_timeout")).scalar() == "5s"
+    migration_engine = database.create_db_engine(TEST_URL)          # what migrations/env.py uses
+    try:
+        with migration_engine.connect() as conn:
+            assert conn.execute(text("SHOW lock_timeout")).scalar() == "0"
+    finally:
+        migration_engine.dispose()
+
+
+def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, engine, monkeypatch, caplog):
+    # L3: a PATCH queued behind a transaction that holds the row gives up
+    # after the lock timeout (shortened here) and answers 503, logged without data.
+    monkeypatch.setattr(database, "LOCK_TIMEOUT_MS", 300)
+    database.dispose_engine()
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        sid = new_student(c, "PGTEST-LOCKWAIT")
+        iid = create(c, sid)["id"]
+
+        holder = engine.connect()
+        tx = holder.begin()
+        holder.execute(text("SELECT 1 FROM interventions WHERE id = :id FOR UPDATE"), {"id": iid})
+        try:
+            started = time.monotonic()
+            with caplog.at_level(logging.ERROR, logger="student_root"):
+                response = c.patch(f"/interventions/{iid}", json={"status": "completed",
+                                                                   "outcome_notes": SECRET_NOTES})
+            waited = time.monotonic() - started
+        finally:
+            tx.rollback()
+            holder.close()
+
+        assert_error(response, 503, "database_unavailable")
+        assert waited < 3, waited
+        assert "LockNotAvailable" in caplog.text and "PATCH /interventions/{intervention_id}" in caplog.text
+        for secret in [SECRET_NOTES, "SECRET", iid, sid, "PGTEST-LOCKWAIT"]:
+            assert secret not in caplog.text, secret
+        # Nothing was changed, and the same request succeeds once the lock is gone.
+        assert c.get(f"/interventions/{iid}").json()["status"] == "planned"
+        assert patch(c, iid, {"status": "completed"})["status"] == "completed"
+    assert database.get_engine().pool.checkedout() == 0
