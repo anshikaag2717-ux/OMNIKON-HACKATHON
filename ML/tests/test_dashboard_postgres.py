@@ -227,3 +227,34 @@ def test_summary_counts(client):
 def test_summary_rejects_query_parameters(client):
     response = client.get("/dashboard/summary?x=1")
     assert response.status_code == 422 and response.json()["detail"][0]["type"] == "extra_forbidden"
+
+
+# ------------------------------------------------------------
+# Intervention lists: state filter and due-date order
+# ------------------------------------------------------------
+
+def test_intervention_state_filter_and_due_sort(client):
+    s = student(client, "ST-1")
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    later = (date.today() + timedelta(days=10)).isoformat()
+    soon = (date.today() + timedelta(days=2)).isoformat()
+    overdue = intervene(client, s["id"], description="overdue", due_date=yesterday)
+    undated = intervene(client, s["id"], description="undated")
+    late = intervene(client, s["id"], description="later", due_date=later, status="in_progress")
+    early = intervene(client, s["id"], description="soon", due_date=soon)
+    done = intervene(client, s["id"], description="done", due_date=yesterday)
+    assert client.patch(f"/interventions/{done['id']}", json={"status": "completed"}).status_code == 200
+
+    def ids(url):
+        response = client.get(url)
+        assert response.status_code == 200, response.text
+        return [i["id"] for i in response.json()["items"]]
+
+    assert set(ids("/interventions?state=open")) == {overdue["id"], undated["id"], late["id"], early["id"]}
+    assert ids("/interventions?state=closed") == [done["id"]]
+    assert ids("/interventions?state=overdue") == [overdue["id"]]            # the completed one is not overdue
+    assert ids(f"/students/{s['id']}/interventions?state=overdue") == [overdue["id"]]
+    assert ids("/interventions?state=open&sort=due") == [overdue["id"], early["id"], late["id"], undated["id"]]
+    assert ids("/interventions")[0] == done["id"]                             # default: newest first
+    assert client.get("/interventions?state=late").status_code == 422
+    assert client.get("/interventions?sort=priority").status_code == 422

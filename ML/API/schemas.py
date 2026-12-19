@@ -857,6 +857,11 @@ class InterventionListParams(BaseModel):
     assigned_to: Optional[AssignedTo] = Field(None, description="Only this advisor (exact match).")
     due_from: Optional[DueDate] = Field(None, description="Due on or after this date (YYYY-MM-DD).")
     due_to: Optional[DueDate] = Field(None, description="Due on or before this date (YYYY-MM-DD).")
+    state: Optional[Literal[("open", "closed", "overdue")]] = Field(
+        None, description="open (planned or in_progress), closed (completed or cancelled), or overdue "
+                          "(open and due before the server's current date).")
+    sort: Literal[("created", "due")] = Field(
+        "created", description="created (default): newest first. due: earliest due date first, undated last.")
 
     @model_validator(mode="after")
     def _date_order(self):

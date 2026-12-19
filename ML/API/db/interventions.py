@@ -138,11 +138,16 @@ def get_intervention(session, intervention_id):
 
 
 def list_interventions(session, *, limit, offset, student_id=None, status=None, priority=None,
-                       assigned_to=None, due_from=None, due_to=None):
+                       assigned_to=None, due_from=None, due_to=None, state=None, sort="created"):
     """
     ([(intervention, student_code), ...], total) matching the filters, newest
     first (created_at, then id, so the order is deterministic). due_from and
     due_to are inclusive; interventions without a due date never match them.
+
+    state   "open" (planned or in_progress), "closed" (completed or
+            cancelled) or "overdue" (open, due before the server's date).
+    sort    "created" (default, newest first) or "due" (earliest due date
+            first, undated last, then newest first).
     """
 
     filters = []
@@ -158,11 +163,21 @@ def list_interventions(session, *, limit, offset, student_id=None, status=None, 
         filters.append(Intervention.due_date >= due_from)
     if due_to is not None:
         filters.append(Intervention.due_date <= due_to)
+    if state == "open":
+        filters.append(Intervention.status.in_(OPEN_STATUSES))
+    elif state == "closed":
+        filters.append(Intervention.status.in_(CLOSED_STATUSES))
+    elif state == "overdue":
+        filters.append(Intervention.status.in_(OPEN_STATUSES))
+        filters.append(Intervention.due_date < func.current_date())
+
+    newest = (Intervention.created_at.desc(), Intervention.id.desc())
+    order = (Intervention.due_date.asc().nulls_last(), *newest) if sort == "due" else newest
 
     total = session.scalar(select(func.count()).select_from(Intervention).where(*filters))
     rows = session.execute(
         _with_code().where(*filters)
-        .order_by(Intervention.created_at.desc(), Intervention.id.desc())
+        .order_by(*order)
         .limit(limit).offset(offset)
     ).all()
     return rows, total
