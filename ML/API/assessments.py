@@ -3,8 +3,9 @@ Assessment history endpoints (M3 Stage 3). Read-only: assessments are
 created by POST /students/{student_id}/assess (in main.py, next to /predict,
 because both run the model) and are never changed or deleted through the API.
 
-Responses carry the student's id and student_code, not the name or other
-personal data. Errors from the repository become HTTP responses in main.py:
+Responses identify the student by id and student_code only (no name or
+department). The stored factors do contain some of the submitted values (see
+AssessmentRead in schemas.py). Errors from the repository become HTTP responses in main.py:
 
     StudentNotFound     404 not_found
     AssessmentNotFound  404 not_found

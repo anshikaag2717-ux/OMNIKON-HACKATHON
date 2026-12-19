@@ -175,7 +175,7 @@ def test_stored_record_matches_the_returned_result(client, db):
     assert row.assessment_date.isoformat() == datetime.fromisoformat(body["assessment_date"]).isoformat()
 
 
-def test_read_back_returns_the_snapshot_without_personal_data(client):
+def test_read_back_returns_the_snapshot_without_name_or_department(client):
     sid = new_student(client, "s-0001")
     body = assess(client, sid)
 
@@ -197,7 +197,30 @@ def test_missing_optional_inputs_are_imputed_and_stored(client, db):
 
     body = assess(client, sid, inputs)
     assert sorted(body["imputed_inputs"]) == sorted(optional)
-    assert db.get(RiskAssessment, uuid.UUID(body["assessment_id"])).risk_probability == body["risk_probability"]
+    row = db.get(RiskAssessment, uuid.UUID(body["assessment_id"]))
+    assert row.risk_probability == body["risk_probability"]
+    # Imputed values are never presented as the student's own (README: stored factors).
+    assert not {f["feature"] for f in row.contributing_factors} & set(optional)
+
+
+def test_stored_factors_quote_the_submitted_values(client, db):
+    # Documented in the README ("The factors contain some of the submitted
+    # values"): the stored explanation is not free of student data.
+    sid = new_student(client)
+    body = assess(client, sid, MEDIUM, "Medium")
+    row = db.get(RiskAssessment, uuid.UUID(body["assessment_id"]))
+    by_feature = {f["feature"]: f for f in row.contributing_factors}
+
+    assert "(70%)" in by_feature["Attendance_Rate"]["detail"]            # MEDIUM's attendance
+    categorical = set(load_artifacts().categorical)
+    listed = [f for f in row.contributing_factors if f["feature"] in categorical]
+    assert listed                                                        # the check below is not empty
+    for factor in listed:
+        assert factor["direction"] == MEDIUM[factor["feature"]], factor["feature"]
+    assert len(body["risk_factors"]) <= 5 and len(body["risk_reducing_factors"]) <= 5
+    # Read back through the API, the same values are returned.
+    read = client.get(f"/assessments/{body['assessment_id']}").json()
+    assert read["contributing_factors"] == row.contributing_factors
 
 
 def test_missing_student_is_404_and_the_model_does_not_run(client, db, model_calls):

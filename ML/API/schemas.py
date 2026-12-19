@@ -506,8 +506,9 @@ class StudentList(BaseModel):
 # ============================================================
 #
 # An assessment is a stored snapshot of one POST /students/{id}/assess
-# response. The model output is kept exactly as the service returned it; the
-# academic inputs themselves are not stored.
+# response. The model output is kept exactly as the service returned it. The
+# full set of inputs is not stored, but the factor text does contain the
+# submitted values of the features it lists (see AssessmentRead).
 
 import uuid  # noqa: E402
 from datetime import datetime  # noqa: E402
@@ -547,11 +548,17 @@ class AssessmentRead(BaseModel):
     the risk, then those that reduced it (each has "effect"). Factors and
     recommendations are returned as stored, in the shape of the model
     version that produced them.
+
+    The factors are the model's explanation, and they quote the values that
+    were submitted for the features they list: a numeric factor's "detail"
+    states the value (e.g. "Attendance (70%) is below the training
+    average..."), and a categorical factor's "direction" is the submitted
+    category. Values filled in by imputation never appear in factors.
     """
 
     id: uuid.UUID
     student_id: uuid.UUID
-    student_code: str = Field(description="The student's identifier (no other personal data is included).")
+    student_code: str = Field(description="The student's identifier (name and department are not included).")
     model_version: str
     risk_probability: float = Field(description="Model-estimated dropout probability, 0-1.")
     relative_risk_percentile: float = Field(
