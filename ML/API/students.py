@@ -46,12 +46,31 @@ def create_student(student: StudentCreate, response: Response, db: DB):
 
 @router.get("", dependencies=SINGLE_VALUES, response_model=StudentList, responses=_responses(422, 500, 503))
 def list_students(params: Annotated[StudentListParams, Query()], db: DB):
-    """Students ordered by student_code, filtered by department and/or semester, paginated."""
+    """
+    Students, paginated: filter by department, semester, latest risk band or a
+    search text (student_code or name); order by student_code (default) or by
+    latest risk. Each item adds the student's latest assessment (summary) and
+    number of open interventions.
+    """
 
     rows, total = repository.list_students(
         db, limit=params.limit, offset=params.offset, department=params.department, semester=params.semester,
+        q=params.q, risk_level=params.risk_level, sort=params.sort,
     )
-    return {"items": rows, "total": total, "limit": params.limit, "offset": params.offset}
+    status = repository.triage_status(db, [row.id for row in rows])
+    items = []
+    for row in rows:
+        latest, open_count = status[row.id]
+        items.append({
+            **StudentRead.model_validate(row).model_dump(),
+            "latest_assessment": None if latest is None else {
+                "id": latest.id, "risk_level": latest.risk_level, "risk_probability": latest.risk_probability,
+                "relative_risk_percentile": latest.relative_risk_percentile,
+                "model_version": latest.model_version, "assessment_date": latest.assessment_date,
+            },
+            "open_interventions": open_count,
+        })
+    return {"items": items, "total": total, "limit": params.limit, "offset": params.offset}
 
 
 @router.get("/{student_id}", dependencies=NO_QUERY_PARAMETERS, response_model=StudentRead, responses=_responses(404, 422, 500, 503))

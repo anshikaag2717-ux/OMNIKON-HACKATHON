@@ -318,6 +318,8 @@ class ModelInfoResponse(_Strict):
 
 import re  # noqa: E402
 import unicodedata  # noqa: E402
+import uuid  # noqa: E402
+from datetime import datetime  # noqa: E402
 
 from pydantic import AfterValidator, StringConstraints, model_validator  # noqa: E402
 from pydantic_core import PydanticCustomError  # noqa: E402
@@ -438,6 +440,17 @@ EnrollmentYear = Annotated[
           description=f"Year of enrolment, {ENROLLMENT_YEAR_RANGE[0]}-{ENROLLMENT_YEAR_RANGE[1]}."),
 ]
 
+STUDENT_SEARCH_MAX = 100
+StudentSearch = Annotated[
+    str,
+    StringConstraints(strict=True, strip_whitespace=True, min_length=1),
+    AfterValidator(_nfc),
+    AfterValidator(_max_length(STUDENT_SEARCH_MAX)),
+    AfterValidator(_no_nul),
+    Field(json_schema_extra={"minLength": 1, "maxLength": STUDENT_SEARCH_MAX}),
+]
+STUDENT_RISK_FILTERS = ("High", "Medium", "Low", "not_assessed")
+
 STUDENT_EXAMPLE = {
     "student_code": "DEMO-0001",
     "name": "Demo Student",
@@ -492,10 +505,34 @@ class StudentListParams(BaseModel):
     offset: int = Field(0, ge=0, le=PG_BIGINT_MAX, description="Number of students to skip.")
     department: Optional[Department] = Field(None, description="Only this department (exact match).")
     semester: Optional[Semester] = Field(None, description="Only this year of study.")
+    q: Optional[StudentSearch] = Field(
+        None, description="Case-insensitive search: students whose student_code or name contains this text.")
+    risk_level: Optional[Literal[(*STUDENT_RISK_FILTERS,)]] = Field(
+        None, description="Band of the student's latest assessment (High, Medium, Low), or not_assessed.")
+    sort: Literal[("code", "risk")] = Field(
+        "code", description="code (default): by student_code. risk: latest risk_probability, highest first; "
+                            "students without an assessment last.")
+
+
+class LatestAssessment(BaseModel):
+    """The student's newest stored assessment, summarised (factors are in GET /assessments/{id})."""
+
+    id: uuid.UUID
+    risk_level: Literal[("High", "Medium", "Low")]
+    risk_probability: float
+    relative_risk_percentile: float
+    model_version: str
+    assessment_date: datetime
+
+
+class StudentListItem(StudentRead):
+    latest_assessment: Optional[LatestAssessment] = Field(
+        description="Newest assessment, or null if the student has never been assessed.")
+    open_interventions: int = Field(description="Interventions with status planned or in_progress.")
 
 
 class StudentList(BaseModel):
-    items: list[StudentRead] = Field(description="Students ordered by student_code.")
+    items: list[StudentListItem] = Field(description="Students in the requested order (default: student_code).")
     total: int = Field(description="Number of students matching the filters (all pages).")
     limit: int
     offset: int
@@ -837,3 +874,23 @@ class InterventionList(BaseModel):
     total: int = Field(description="Number of interventions matching the filters (all pages).")
     limit: int
     offset: int
+
+
+# ============================================================
+# DASHBOARD (M3 Stage 6)
+# ============================================================
+
+class DashboardSummary(BaseModel):
+    """Aggregate counts only; no student is identified."""
+
+    total_students: int
+    assessed_students: int = Field(description="Students with at least one stored assessment.")
+    latest_risk_levels: dict[Literal[(*RISK_LEVELS, "not_assessed")], int] = Field(
+        description="Students by the band of their latest assessment (a priority band, not an outcome).")
+    total_assessments: int
+    interventions_by_status: dict[Literal[INTERVENTION_STATUSES], int]
+    open_interventions: int = Field(description="Status planned or in_progress.")
+    overdue_interventions: int = Field(description="Open interventions whose due_date is before today (server date).")
+    unassigned_open_interventions: int
+    open_interventions_by_priority: dict[Literal[INTERVENTION_PRIORITIES], int]
+    generated_at: datetime

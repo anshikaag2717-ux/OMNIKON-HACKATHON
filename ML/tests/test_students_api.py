@@ -467,6 +467,14 @@ def test_database_unreachable_is_503_without_details(real_db_dependency, monkeyp
         assert leak not in response.text
 
 
+@pytest.mark.parametrize("path", ["/dashboard/summary", "/students?q=x&risk_level=High&sort=risk"])
+def test_triage_endpoints_without_a_database_are_503(real_db_dependency, monkeypatch, path):
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        response = c.get(path)
+    assert response.status_code == 503 and response.json()["error"] == "database_unavailable"
+
+
 def test_prediction_works_without_a_database(real_db_dependency, monkeypatch):
     from API.schemas import EXAMPLE_REQUEST
     monkeypatch.delenv("DATABASE_URL", raising=False)

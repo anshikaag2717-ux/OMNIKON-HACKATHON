@@ -74,6 +74,7 @@ try:
     from .students import router as students_router  # noqa: E402  (uses the same schemas)
     from .assessments import router as assessments_router  # noqa: E402
     from .interventions import router as interventions_router  # noqa: E402
+    from .dashboard import router as dashboard_router  # noqa: E402
 except MetadataError as exc:
     logger.critical("Cannot start the API: %s", exc)
     raise
@@ -547,3 +548,4 @@ def assess_and_store(student_id: uuid.UUID, student: StudentData, response: Resp
 app.include_router(students_router)
 app.include_router(assessments_router)
 app.include_router(interventions_router)
+app.include_router(dashboard_router)

@@ -243,7 +243,7 @@ The tests check reproducibility (data split, live model, archived original), tha
 
 ## API
 
-The backend runs as a FastAPI application (`ML/API/`). It loads the model once at startup and exposes three prediction endpoints (`GET /`, `GET /model-info`, `POST /predict`), which need no database, and fourteen endpoints that need the database: the [Student API](#student-api-stage-2) (5), [risk assessments](#risk-assessments-stage-3) (4) and [interventions](#interventions-stage-4) (5).
+The backend runs as a FastAPI application (`ML/API/`). It loads the model once at startup and exposes three prediction endpoints (`GET /`, `GET /model-info`, `POST /predict`), which need no database, and fifteen endpoints that need the database: the [Student API](#student-api-stage-2) (5), [risk assessments](#risk-assessments-stage-3) (4), [interventions](#interventions-stage-4) (5) and the [dashboard summary](#dashboard-summary-stage-6) (1).
 
 ### Configuration
 
@@ -252,7 +252,7 @@ The backend runs as a FastAPI application (`ML/API/`). It loads the model once a
 | `STUDENT_ROOT_CORS_ORIGINS` | `http://localhost:5173,http://127.0.0.1:5173` | Comma-separated browser origins allowed to call the API (CORS). The default is the local Vite dev server only. Setting the variable **replaces** the default list. `*` (any origin) works only if you set it explicitly; it is logged as a warning and should not be used in production. A malformed value (e.g. `localhost:5173` without `http://`) stops the server at startup. **CORS is not access control**: it only decides which browser pages may *read* responses. The server still answers requests from other origins, and scripts, `curl` or other non-browser clients are not affected at all. |
 | `STUDENT_ROOT_LOG_LEVEL` | `INFO` | Level for the application's own log messages: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL`. An unknown value stops the server at startup. Uvicorn's own messages (access log, startup banner) are controlled by Uvicorn, e.g. `--log-level`. |
 
-Only `GET` and `POST` with a `Content-Type` header are allowed cross-origin, and no cookies/credentials are used (there is no authentication yet).
+The methods the API uses (`GET`, `POST`, `PATCH`, `DELETE`) and the `Content-Type` header are allowed cross-origin; no cookies/credentials are used (there is no authentication yet).
 
 Example (PowerShell), for a deployed frontend plus local development:
 
@@ -305,6 +305,7 @@ Unexpected errors are logged with their full traceback (logger `student_root.api
 | `/students` ... | Student records (needs the database) | see [Student API](#student-api-stage-2) |
 | `POST /students/{id}/assess`, `/assessments` ... | Stored risk assessments (needs the database) | see [Risk assessments](#risk-assessments-stage-3) |
 | `/students/{id}/interventions`, `/interventions` ... | Advisor interventions, synthetic/demo data only (needs the database) | see [Interventions](#interventions-stage-4) |
+| `GET /dashboard/summary` | Counts for the advisor dashboard (needs the database) | see [Dashboard summary](#dashboard-summary-stage-6) |
 
 `GET /` response:
 
@@ -448,7 +449,7 @@ The first six fields are the same as in the original API. `risk_level` is the ca
 
 ## Database (M3)
 
-Student Root stores students, their risk-assessment history and advisor interventions in **PostgreSQL** (13 or later; verified with 17.12), using SQLAlchemy 2.0 and Alembic migrations. Stage 1 added the database layer, Stage 2 the [Student API](#student-api-stage-2), Stage 3 [risk assessments](#risk-assessments-stage-3) and Stage 4 [interventions](#interventions-stage-4). There is no authentication: use synthetic/demo data only. The prediction API keeps working with no database configured.
+Student Root stores students, their risk-assessment history and advisor interventions in **PostgreSQL** (13 or later; verified with 17.12), using SQLAlchemy 2.0 and Alembic migrations. Stage 1 added the database layer, Stage 2 the [Student API](#student-api-stage-2), Stage 3 [risk assessments](#risk-assessments-stage-3) Stage 4 [interventions](#interventions-stage-4) and Stage 6 the advisor triage features ([student search, latest risk, dashboard summary](#dashboard-summary-stage-6)) used by the frontend. There is no authentication: use synthetic/demo data only. The prediction API keeps working with no database configured.
 
 ### Tables
 
@@ -518,7 +519,7 @@ What the `student_code` rule covers, and what it does not: because only the ASCI
 
 `name` and `department` accept any Unicode text and are normalised to Unicode NFC, so `é` typed as one character or as `e` + accent is stored, compared and filtered as the same text; the length limits apply to the normalised form. They keep invisible joiners (ZWJ/ZWNJ), which Indic scripts need. Text fields may not contain the NUL character (`\u0000`), which PostgreSQL cannot store. Unknown fields (for example `gender`) are rejected with 422; there is no Gender field. `null` is not accepted as a value on `PATCH`. `id`, `created_at` and `updated_at` are set by the server.
 
-**Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (0 to 9223372036854775807, PostgreSQL's largest integer; default 0), `department` and `semester` (exact match after trimming; both may be combined). Results are always ordered by `student_code`, then `id`, so pages are stable. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422, and so is a parameter given more than once (`?limit=5&limit=1`: 422 `duplicate_parameter`, on every list endpoint; otherwise only the last value would be used, silently).
+**Pagination and filters** (`GET /students`): `limit` (1-200, default 50), `offset` (0 to 9223372036854775807, PostgreSQL's largest integer; default 0), `department` and `semester` (exact match after trimming), `q` (search, see below), `risk_level` (band of the latest assessment: `High`, `Medium`, `Low`, or `not_assessed`); all may be combined. `sort=code` (default) orders by `student_code`, then `id`; `sort=risk` orders by the latest assessment's `risk_probability`, highest first, students never assessed last, then `student_code`, `id`, so pages are stable either way. `total` is the number of students matching the filters, not the page size. Unknown query parameters are rejected with 422, and so is a parameter given more than once (`?limit=5&limit=1`: 422 `duplicate_parameter`, on every list endpoint; otherwise only the last value would be used, silently).
 
 **Deletion policy**: a student who has any risk assessment or intervention is **not deleted**; the API answers 409 and keeps everything. (The database itself would cascade the delete; the API refuses so history is never removed by accident.) The check locks the student's row, so a concurrent assessment insert cannot slip in between check and delete.
 
@@ -620,6 +621,10 @@ A value that passes validation but that PostgreSQL still rejects (a safety net; 
 Data temporarily busy (lock timeout, deadlock or serialization failure): 503 `database_busy` with `Retry-After`; a statement cancelled by a configured time limit or an administrator: 503 `database_cancelled`. In both cases nothing was changed and the request can be repeated; see [lock timeout and busy data](#lock-timeout).
 
 Database not configured, unreachable, or migrations not applied (503, `"error": "database_unavailable"`; the cause is logged on the server, not returned; for missing tables the log says to run `alembic upgrade head`). Because the database session is opened before the body is validated, a request to a student endpoint gets this 503 even if its body is also invalid.
+
+**Search** (`q`): 1-100 characters after trimming (NFC-normalised, no NUL). Matches students whose `student_code` or `name` contains the text, ignoring case; `%`, `_` and `\` are matched literally, not as wildcards.
+
+**List items** carry two extra fields (the single-student responses do not): `latest_assessment` (the newest stored assessment's `id`, `risk_level`, `risk_probability`, `relative_risk_percentile`, `model_version` and `assessment_date`, or `null` if never assessed; factors and recommendations stay in `GET /assessments/{id}`) and `open_interventions` (number with status `planned` or `in_progress`).
 
 ### Risk assessments (Stage 3)
 
@@ -883,6 +888,22 @@ Unknown intervention (404):
 
 An unknown student gives the usual 404 `Student not found.` Deleting `DEMO-0201` afterwards was refused (409 `has_history`): "The student has 1 risk assessment(s) and 2 intervention(s). Deleting the student would delete that history, so the request was refused."
 
+### Dashboard summary (Stage 6)
+
+`GET /dashboard/summary` returns counts for the advisor dashboard, and nothing that identifies a student (code in `API/dashboard.py` and `API/db/dashboard.py`):
+
+```json
+{"total_students": 3, "assessed_students": 2,
+ "latest_risk_levels": {"High": 1, "Medium": 0, "Low": 1, "not_assessed": 1},
+ "total_assessments": 3,
+ "interventions_by_status": {"planned": 2, "in_progress": 1, "completed": 0, "cancelled": 1},
+ "open_interventions": 3, "overdue_interventions": 2, "unassigned_open_interventions": 2,
+ "open_interventions_by_priority": {"Critical": 1, "High": 1, "Medium": 0, "Low": 1},
+ "generated_at": "2026-12-20T10:15:02.114+05:30"}
+```
+
+`latest_risk_levels` counts each student once, by the band of their newest assessment; bands are advisor-capacity priority bands, not outcomes. `overdue_interventions` counts open interventions whose `due_date` is before the database server's current date. The figures come from separate queries, so a concurrent write can make them disagree slightly. The priority queue of students is `GET /students?sort=risk` (paginated, filterable).
+
 ### 1. Install PostgreSQL and create the databases
 
 Install PostgreSQL 13+ (e.g. on Windows `winget install PostgreSQL.PostgreSQL.17`, or the installer from postgresql.org). Then create a user and two databases, one for the application and a **separate, disposable** one for the integration tests:
@@ -938,6 +959,7 @@ python -m pytest ML/tests -m "not postgres"
 * `tests/test_assessments_postgres.py` needs PostgreSQL: creation from the real model (exactly one model call, same result as `/predict`), stored fields equal to the returned result, imputed optional inputs, 404s, new records for every assessment with earlier ones unchanged, newest-first order, pagination, risk-level and model-version filters, assessments staying with their own student, no interventions created, rollback when the insert fails (nothing stored, nothing returned, logged without data), the delete-vs-assessment lock, and connection cleanup.
 * `tests/test_interventions_api.py` needs no server: intervention request validation (required fields, blank and over-long text, NUL, invisible, control and formatting characters (and that ordinary non-ASCII, multi-line and emoji text is still accepted), priority and status values, date format and range, unknown fields such as `student_id` or `completed_at`), errors that do not echo submitted text, list parameters, 503 when the database is unavailable, and that list items carry no names or notes.
 * `tests/test_interventions_postgres.py` needs PostgreSQL: create, read, list, update, assign and schedule; completing (server-set `completed_at`), cancelling, refused transitions and edits of closed interventions, unchanged fields accepted as no-ops; optional assessment link, rejection of another student's assessment on create and update (same answer as a missing one); newest-first order, pagination and every filter; duplicates as separate records; the database's own `completed_at` rule; that student and assessment endpoints still work; rollback of a failed insert and update, logged without the submitted text; row locking between concurrent status changes; the delete-vs-new-intervention lock; and connection cleanup; the API engine's 5-second lock timeout (and none for migrations), which keeps connection options from `DATABASE_URL` and `PGOPTIONS`, respects a configured timeout and survives the pool's rollback, and that a request behind a held lock gets 503 instead of waiting; real PostgreSQL deadlock (40P01), serialization failure (40001, at REPEATABLE READ), statement timeout (57014) and terminated connection, each checked for status, error code, `Retry-After`, log level, no sensitive details, and no partial write.
+* `tests/test_dashboard_postgres.py` needs PostgreSQL: student search (code or name, case-insensitive, wildcards literal, combined with filters and pagination, invalid values 422 without echo), the latest-risk filter (latest assessment only, `not_assessed`), `sort=risk` order, the `latest_assessment` and `open_interventions` list fields, and the dashboard summary counts (empty database, latest band per student, overdue/unassigned/priority counts, no student details in the response).
 * `tests/test_api_contract.py` needs no server: rules for the whole API, checked on every route listed in OpenAPI: unknown query parameters are rejected (422, names only) and reported together with body errors, an unavailable model still answers 503 first, a path with no endpoint (404) and an unsupported method (405, with a complete `Allow` header) get the standard error body, and `/docs` states that the API is demo-only, unauthenticated, and that CORS is not access control.
 * Repeated query parameters are checked for every list endpoint (students, assessments, interventions) in `tests/test_interventions_api.py`.
 * If `TEST_DATABASE_URL` is not set, those tests are **skipped and reported as not run**; if it is set but the server is unreachable, they **fail**. SQLite is never used as a substitute.
