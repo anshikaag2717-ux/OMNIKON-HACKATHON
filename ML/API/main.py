@@ -20,6 +20,8 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.routing import Match
 from pydantic import ValidationError
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import DataError, DBAPIError, InterfaceError, OperationalError, ProgrammingError
@@ -49,6 +51,7 @@ from .db.interventions import (  # noqa: E402
 from .db.database import get_db  # noqa: E402
 from .db.students import DuplicateStudentCode, StudentHasHistory, StudentNotFound  # noqa: E402
 from .model_state import ModelProvider  # noqa: E402
+from .query import NO_QUERY_PARAMETERS  # noqa: E402
 
 # Before anything else logs, so every application message is formatted.
 configure_logging()
@@ -127,7 +130,11 @@ app = FastAPI(
     title="Student Dropout Risk API",
     description=(
         "Advisor-facing dropout-risk estimates from a Logistic Regression model trained on a "
-        "benchmark dataset. Estimates are decision support, not decisions about students."
+        "benchmark dataset. Estimates are decision support, not decisions about students.\n\n"
+        "**Demo only: there is no authentication.** Anyone who can reach this API can read, create "
+        "and change every student, assessment and intervention. Use synthetic data only; never "
+        "enter real student information. CORS settings limit which browser pages may read "
+        "responses; they are not access control."
     ),
     version=API_VERSION,
     lifespan=lifespan,
@@ -178,6 +185,39 @@ async def request_validation_error(request: Request, exc: RequestValidationError
         for err in exc.errors()
     ]
     return _error(422, "invalid_input", f"The request has {len(detail)} invalid field(s).", detail)
+
+
+_HTTP_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_error(request: Request, exc: StarletteHTTPException):
+    # Errors raised by the framework itself (no route for the path, method not
+    # supported) get the same body as every other error. Headers are kept.
+    if exc.status_code == 404:
+        response = _error(404, "not_found", "No endpoint at this path (see /docs).")
+    elif exc.status_code == 405:
+        response = _error(405, "method_not_allowed",
+                          "This method is not supported for this path; the Allow header lists the methods that are.")
+    elif exc.status_code < 500:
+        response = _error(exc.status_code, "invalid_input", "The request could not be processed.")
+    else:
+        response = _error(exc.status_code, "internal_error", "Unexpected server error.")
+    for name, value in (exc.headers or {}).items():
+        response.headers[name] = value
+    if exc.status_code == 405:
+        # Starlette's Allow lists only the first route that matched the path,
+        # but a path can have one route per method (GET and PATCH
+        # /interventions/{id}): ask every route which methods match in full.
+        # Each probe gets its own copy of FastAPI's per-request scope data,
+        # which matching writes to, so the real request scope is never touched.
+        methods = [method for method in _HTTP_METHODS
+                   if any(route.matches({**request.scope, "method": method,
+                                         "fastapi": dict(request.scope.get("fastapi", {}))})[0] == Match.FULL
+                          for route in request.app.router.routes)]
+        if methods:
+            response.headers["Allow"] = ", ".join(methods)
+    return response
 
 
 @app.exception_handler(InvalidStudentData)
@@ -424,7 +464,7 @@ app.add_middleware(
 # ROUTES
 # ============================================================
 
-@app.get("/", response_model=HealthResponse, responses={503: {"model": HealthResponse}})
+@app.get("/", dependencies=NO_QUERY_PARAMETERS, response_model=HealthResponse, responses={503: {"model": HealthResponse}})
 def root():
     """Health check: is the API up and is the model loaded?"""
 
@@ -460,7 +500,7 @@ def _checked_evaluation(evaluation):
     return evaluation
 
 
-@app.get("/model-info", response_model=ModelInfoResponse, responses=ERROR_RESPONSES)
+@app.get("/model-info", dependencies=NO_QUERY_PARAMETERS, response_model=ModelInfoResponse, responses=ERROR_RESPONSES)
 def model_info(artifacts=Depends(get_artifacts)):
     """Model version, inputs and valid values, risk-band definitions and recorded evaluation figures."""
 
@@ -468,7 +508,7 @@ def model_info(artifacts=Depends(get_artifacts)):
     return {**info, "evaluation": _checked_evaluation(info["evaluation"])}
 
 
-@app.post("/predict", response_model=PredictionResponse, responses=ERROR_RESPONSES)
+@app.post("/predict", dependencies=NO_QUERY_PARAMETERS, response_model=PredictionResponse, responses=ERROR_RESPONSES)
 def predict_student(student: StudentData, artifacts=Depends(get_artifacts)):
     """Risk estimate, relative percentile, risk band, contributing factors and recommendations."""
 
@@ -483,8 +523,8 @@ ASSESS_RESPONSES = {
 }
 
 
-@app.post("/students/{student_id}/assess", status_code=201, response_model=AssessmentCreated,
-          responses=ASSESS_RESPONSES, tags=["assessments"])
+@app.post("/students/{student_id}/assess", dependencies=NO_QUERY_PARAMETERS, status_code=201,
+          response_model=AssessmentCreated, responses=ASSESS_RESPONSES, tags=["assessments"])
 def assess_and_store(student_id: uuid.UUID, student: StudentData, response: Response,
                      artifacts=Depends(get_artifacts), db: Session = Depends(get_db)):
     """

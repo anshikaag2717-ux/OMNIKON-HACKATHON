@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from .db import assessments as repository
 from .db.database import get_db
-from .query import reject_repeated_query_parameters
+from .query import NO_QUERY_PARAMETERS, reject_repeated_query_parameters
 from .schemas import (
     ASSESSMENT_NOTE,
     AssessmentDetail,
@@ -84,7 +84,7 @@ def list_assessments(params: Params, db: DB):
     return _page(rows, total, params)
 
 
-@router.get("/assessments/{assessment_id}", response_model=AssessmentDetail,
+@router.get("/assessments/{assessment_id}", dependencies=NO_QUERY_PARAMETERS, response_model=AssessmentDetail,
             responses=_responses(404, 422, 500, 503))
 def get_assessment(assessment_id: uuid.UUID, db: DB):
     assessment, student_code = repository.get_assessment(db, assessment_id)

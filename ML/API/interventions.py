@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 
 from .db import interventions as repository
 from .db.database import get_db
-from .query import reject_repeated_query_parameters
+from .query import NO_QUERY_PARAMETERS, reject_repeated_query_parameters
 from .schemas import (
     AllInterventionsParams,
     ErrorResponse,
@@ -71,7 +71,7 @@ def _filters(params):
     return {name: getattr(params, name) for name in InterventionListParams.model_fields}
 
 
-@router.post("/students/{student_id}/interventions", status_code=201, response_model=InterventionDetail,
+@router.post("/students/{student_id}/interventions", dependencies=NO_QUERY_PARAMETERS, status_code=201, response_model=InterventionDetail,
              responses=_responses(404, 422, 500, 503))
 def create_intervention(student_id: uuid.UUID, intervention: InterventionCreate, response: Response, db: DB):
     """
@@ -101,13 +101,13 @@ def list_interventions(params: Annotated[AllInterventionsParams, Query()], db: D
     return _page(rows, total, params)
 
 
-@router.get("/interventions/{intervention_id}", response_model=InterventionDetail,
+@router.get("/interventions/{intervention_id}", dependencies=NO_QUERY_PARAMETERS, response_model=InterventionDetail,
             responses=_responses(404, 422, 500, 503))
 def get_intervention(intervention_id: uuid.UUID, db: DB):
     return _detail(*repository.get_intervention(db, intervention_id))
 
 
-@router.patch("/interventions/{intervention_id}", response_model=InterventionDetail,
+@router.patch("/interventions/{intervention_id}", dependencies=NO_QUERY_PARAMETERS, response_model=InterventionDetail,
               responses=_responses(404, 409, 422, 500, 503))
 def update_intervention(intervention_id: uuid.UUID, changes: InterventionUpdate, db: DB):
     """

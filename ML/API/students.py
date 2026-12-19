@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from .db import students as repository
 from .db.database import get_db
-from .query import reject_repeated_query_parameters
+from .query import NO_QUERY_PARAMETERS, reject_repeated_query_parameters
 from .schemas import ErrorResponse, StudentCreate, StudentList, StudentListParams, StudentRead, StudentUpdate
 
 
@@ -35,7 +35,7 @@ DB = Annotated[Session, Depends(get_db)]
 SINGLE_VALUES = [Depends(reject_repeated_query_parameters)]   # list parameters take one value each
 
 
-@router.post("", status_code=201, response_model=StudentRead, responses=_responses(409, 422, 500, 503))
+@router.post("", dependencies=NO_QUERY_PARAMETERS, status_code=201, response_model=StudentRead, responses=_responses(409, 422, 500, 503))
 def create_student(student: StudentCreate, response: Response, db: DB):
     """Create a student. 409 if the student_code is already used."""
 
@@ -54,19 +54,19 @@ def list_students(params: Annotated[StudentListParams, Query()], db: DB):
     return {"items": rows, "total": total, "limit": params.limit, "offset": params.offset}
 
 
-@router.get("/{student_id}", response_model=StudentRead, responses=_responses(404, 422, 500, 503))
+@router.get("/{student_id}", dependencies=NO_QUERY_PARAMETERS, response_model=StudentRead, responses=_responses(404, 422, 500, 503))
 def get_student(student_id: uuid.UUID, db: DB):
     return repository.get_student(db, student_id)
 
 
-@router.patch("/{student_id}", response_model=StudentRead, responses=_responses(404, 409, 422, 500, 503))
+@router.patch("/{student_id}", dependencies=NO_QUERY_PARAMETERS, response_model=StudentRead, responses=_responses(404, 409, 422, 500, 503))
 def update_student(student_id: uuid.UUID, changes: StudentUpdate, db: DB):
     """Change only the fields sent. 409 if the new student_code is already used."""
 
     return repository.update_student(db, student_id, changes.changes())
 
 
-@router.delete("/{student_id}", status_code=204, responses=_responses(404, 409, 422, 500, 503))
+@router.delete("/{student_id}", dependencies=NO_QUERY_PARAMETERS, status_code=204, responses=_responses(404, 409, 422, 500, 503))
 def delete_student(student_id: uuid.UUID, db: DB):
     """
     Delete a student who has no risk assessments or interventions.
