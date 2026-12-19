@@ -332,28 +332,50 @@ async def database_not_configured(request: Request, exc: database.DatabaseConfig
     return _error(503, "database_unavailable", "The database is not available. Try again later.")
 
 
-# PostgreSQL's lock_not_available: a statement waited longer than lock_timeout
-# (see database.LOCK_TIMEOUT_MS) for a lock another transaction holds. The
-# database is working; the record is busy. Nothing was changed, so the same
-# request can be repeated.
-_LOCK_NOT_AVAILABLE = "55P03"
+# PostgreSQL errors that mean "the data is temporarily busy": the database is
+# working, PostgreSQL rolled the transaction back, and the same request can be
+# repeated. Every route commits once, at the end, so nothing was changed.
+#   55P03 lock_not_available     waited longer than lock_timeout (database.LOCK_TIMEOUT_MS)
+#   40P01 deadlock_detected      two transactions waited for each other; this one was chosen to abort
+#   40001 serialization_failure  a concurrent change made this transaction's snapshot invalid
+# The cause may be another API request, a migration, or manual maintenance, so
+# the message does not name one.
+_BUSY = {
+    "55P03": "Database lock wait timed out",
+    "40P01": "Database deadlock detected",
+    "40001": "Database serialization failure",
+}
+BUSY_MESSAGE = ("The operation could not be completed because the data is temporarily busy. "
+                "Nothing was changed; try again shortly.")
+
+# 57014 query_canceled: a statement was cancelled before it finished, by a
+# statement_timeout an operator configured or by an administrator. Not
+# necessarily contention, so it is reported separately and without
+# Retry-After (when a retry would help is unknown).
+_CANCELLED = "57014"
+CANCELLED_MESSAGE = ("The database cancelled the operation before it finished (for example, because it "
+                     "exceeded a configured time limit). Nothing was changed; try again later.")
 
 
-def _lock_retry_after():
+def _busy_retry_after():
+    # Advisory only: derived from the API's default lock timeout, not from
+    # whatever timeout an operator may have configured in PostgreSQL.
     return str(max(1, math.ceil(database.LOCK_TIMEOUT_MS / 1000)))
 
 
 @app.exception_handler(OperationalError)
 @app.exception_handler(InterfaceError)
 async def database_unreachable(request: Request, exc):
-    if getattr(getattr(exc, "orig", None), "sqlstate", None) == _LOCK_NOT_AVAILABLE:
+    sqlstate = getattr(getattr(exc, "orig", None), "sqlstate", None)
+    if sqlstate in _BUSY:
         # Expected under contention, not an outage: a warning, without a traceback.
-        _log_database_error(logging.WARNING, "Database lock wait timed out", request, exc, with_traceback=False)
-        response = _error(503, "database_busy",
-                          "The record is being changed by another request. Nothing was changed; "
-                          "try again in a moment.")
-        response.headers["Retry-After"] = _lock_retry_after()
+        _log_database_error(logging.WARNING, _BUSY[sqlstate], request, exc, with_traceback=False)
+        response = _error(503, "database_busy", BUSY_MESSAGE)
+        response.headers["Retry-After"] = _busy_retry_after()
         return response
+    if sqlstate == _CANCELLED:
+        _log_database_error(logging.WARNING, "Database statement cancelled", request, exc, with_traceback=False)
+        return _error(503, "database_cancelled", CANCELLED_MESSAGE)
     _log_database_error(logging.ERROR, "Database unavailable", request, exc)
     return _error(503, "database_unavailable", "The database is not available. Try again later.")
 
@@ -457,7 +479,7 @@ ASSESS_RESPONSES = {
     404: {"model": ErrorResponse, "description": "Student not found"},
     422: {"model": ErrorResponse, "description": "Invalid input"},
     500: {"model": ErrorResponse, "description": "Unexpected server error"},
-    503: {"model": ErrorResponse, "description": "Model or database not available, or record busy"},
+    503: {"model": ErrorResponse, "description": "Model or database not available, data temporarily busy, or operation cancelled"},
 }
 
 

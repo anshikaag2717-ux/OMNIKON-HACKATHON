@@ -745,13 +745,13 @@ def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, eng
             holder.close()
 
         payload = assert_error(response, 503, "database_busy")
-        assert "try again in a moment" in payload["message"] and "not available" not in payload["message"]
+        assert payload["message"] == api.BUSY_MESSAGE
         assert response.headers["Retry-After"] == "1"                   # ceil(0.3 s)
         assert waited < 3, waited
         assert "LockNotAvailable" in caplog.text and "PATCH /interventions/{intervention_id}" in caplog.text
-        records = [r for r in caplog.records if r.name.startswith("student_root")]
+        records = [r for r in caplog.records if r.name.startswith("student_root") and r.levelno >= logging.WARNING]
         assert [r.levelname for r in records] == ["WARNING"]               # a warning, not an error
-        assert "Traceback" not in caplog.text and "lock wait timed out" in caplog.text
+        assert "Traceback" not in caplog.text and "Database lock wait timed out" in caplog.text
         for secret in [SECRET_NOTES, "SECRET", iid, sid, "PGTEST-LOCKWAIT"]:
             assert secret not in caplog.text, secret
         # Nothing was changed, and the same request succeeds once the lock is gone.
@@ -806,3 +806,215 @@ def test_lock_timeout_survives_rollback_and_pool_reuse():
             assert conn.execute(text("SHOW lock_timeout")).scalar() == "5s"
     finally:
         engine.dispose()
+
+
+# ------------------------------------------------------------
+# Retryable transaction errors, produced by real PostgreSQL behaviour
+# (55P03 is covered by the stuck-lock tests above)
+# ------------------------------------------------------------
+
+def wait_for_lock_wait(engine, timeout=5.0):
+    """Pid of a backend of this database waiting for a lock (polled on fresh transactions:
+    pg_stat_activity is a snapshot within one transaction)."""
+
+    deadline = time.monotonic() + timeout
+    with engine.connect() as monitor:
+        while time.monotonic() < deadline:
+            pid = monitor.execute(text(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+                "AND wait_event_type = 'Lock' AND pid <> pg_backend_pid() LIMIT 1")).scalar()
+            monitor.rollback()
+            if pid:
+                return pid
+            time.sleep(0.05)
+    raise AssertionError("no request started waiting for the lock")
+
+
+def run_in_thread(function):
+    result = {}
+
+    def target():
+        try:
+            result["value"] = function()
+        except BaseException as exc:          # surfaced by the caller
+            result["error"] = exc
+
+    thread = threading.Thread(target=target)
+    thread.start()
+    return thread, result
+
+
+def check_privacy(caplog, response, *secrets):
+    for secret in (*secrets, "SECRET", "Failing row", "DETAIL", "SELECT", "UPDATE"):
+        assert secret not in caplog.text, secret
+        assert secret not in response.text, secret
+
+
+def assert_unchanged(engine, iid, **expected):
+    with engine.connect() as conn:
+        row = conn.execute(text("SELECT status, completed_at, outcome_notes, assessment_id, description "
+                                "FROM interventions WHERE id = :id"), {"id": iid}).mappings().one()
+    for key, value in {"status": "planned", "completed_at": None, "outcome_notes": None, **expected}.items():
+        assert row[key] == value, (key, row[key])
+
+
+def test_deadlock_is_busy_and_rolled_back(api_engine, engine, monkeypatch, caplog):
+    # 40P01: the request holds the intervention row and waits for the
+    # assessment row (foreign-key check); another transaction holds the
+    # assessment and asks for the intervention. PostgreSQL aborts the request.
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        sid = new_student(c, "PGTEST-DEADLOCK")
+        aid = new_assessment(c, sid)
+        iid = create(c, sid)["id"]
+
+        other = engine.connect()
+        tx = other.begin()
+        other.execute(text("SET LOCAL lock_timeout = '10s'"))
+        other.execute(text("SELECT 1 FROM risk_assessments WHERE id = :id FOR UPDATE"), {"id": aid})
+        try:
+            with caplog.at_level(logging.WARNING, logger="student_root"):
+                thread, result = run_in_thread(lambda: c.patch(
+                    f"/interventions/{iid}", json={"assessment_id": aid, "outcome_notes": SECRET_NOTES}))
+                wait_for_lock_wait(engine)
+                # Closes the cycle; the request, waiting longer, is the one aborted.
+                other.execute(text("SELECT 1 FROM interventions WHERE id = :id FOR UPDATE"), {"id": iid})
+                thread.join(timeout=15)
+        finally:
+            tx.rollback()
+            other.close()
+
+    assert "error" not in result, result.get("error")
+    response = result["value"]
+    payload = assert_error(response, 503, "database_busy")
+    assert payload["message"] == api.BUSY_MESSAGE and response.headers["Retry-After"] == "5"
+    assert "DeadlockDetected" in caplog.text and "sqlstate=40P01" in caplog.text
+    assert "Database deadlock detected" in caplog.text and "Traceback" not in caplog.text
+    check_privacy(caplog, response, SECRET_NOTES, iid, aid, sid, "PGTEST-DEADLOCK")
+    assert_unchanged(engine, iid, assessment_id=None)                  # rolled back: nothing linked or noted
+    assert database.get_engine().pool.checkedout() == 0
+
+
+def test_serialization_failure_is_busy_and_rolled_back(api_engine, engine, monkeypatch, caplog):
+    # 40001: the app runs at READ COMMITTED, where this cannot happen, so this
+    # test runs the API's session at REPEATABLE READ. The PATCH waits for a row
+    # that a concurrent transaction then changes and commits; PostgreSQL
+    # refuses the PATCH ("could not serialize access due to concurrent update").
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    rr_engine = database.install_lock_timeout(
+        database.create_db_engine(TEST_URL, isolation_level="REPEATABLE READ"))
+    rr_factory = sessionmaker(bind=rr_engine, expire_on_commit=False)
+
+    def session_factory():
+        return rr_factory
+
+    session_factory.cache_clear = lambda: None
+    monkeypatch.setattr(database, "get_session_factory", session_factory)
+    try:
+        with TestClient(api.app, raise_server_exceptions=False) as c:
+            sid = new_student(c, "PGTEST-SERIAL")
+            iid = create(c, sid)["id"]
+
+            other = engine.connect()
+            tx = other.begin()
+            other.execute(text("UPDATE interventions SET description = 'Changed elsewhere' WHERE id = :id"),
+                          {"id": iid})
+            try:
+                with caplog.at_level(logging.WARNING, logger="student_root"):
+                    thread, result = run_in_thread(lambda: c.patch(
+                        f"/interventions/{iid}", json={"status": "completed", "outcome_notes": SECRET_NOTES}))
+                    wait_for_lock_wait(engine)
+                    tx.commit()                         # the concurrent change wins
+                    thread.join(timeout=15)
+            finally:
+                if tx.is_active:
+                    tx.rollback()
+                other.close()
+        assert rr_engine.pool.checkedout() == 0
+    finally:
+        rr_engine.dispose()
+
+    assert "error" not in result, result.get("error")
+    response = result["value"]
+    payload = assert_error(response, 503, "database_busy")
+    assert payload["message"] == api.BUSY_MESSAGE and response.headers["Retry-After"] == "5"
+    assert "SerializationFailure" in caplog.text and "sqlstate=40001" in caplog.text
+    assert "Database serialization failure" in caplog.text
+    check_privacy(caplog, response, SECRET_NOTES, iid, sid, "PGTEST-SERIAL", "Changed elsewhere")
+    # The concurrent change stands; the refused PATCH changed nothing.
+    assert_unchanged(engine, iid, description="Changed elsewhere")
+
+
+def test_statement_timeout_is_cancelled_not_busy(api_engine, engine, monkeypatch, caplog):
+    # 57014: an operator's statement_timeout (kept from DATABASE_URL) cancels
+    # the PATCH while it waits for a row lock, before the 5 s lock timeout.
+    url = TEST_URL.update_query_dict({"options": "-c statement_timeout=300"})
+    monkeypatch.setenv("DATABASE_URL", url.render_as_string(hide_password=False))
+    database.dispose_engine()
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    with database.get_engine().connect() as conn:
+        assert conn.execute(text("SHOW statement_timeout")).scalar() == "300ms"
+
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        sid = new_student(c, "PGTEST-CANCEL")
+        iid = create(c, sid)["id"]
+
+        other = engine.connect()
+        tx = other.begin()
+        other.execute(text("SELECT 1 FROM interventions WHERE id = :id FOR UPDATE"), {"id": iid})
+        try:
+            with caplog.at_level(logging.WARNING, logger="student_root"):
+                response = c.patch(f"/interventions/{iid}", json={"status": "completed",
+                                                                   "outcome_notes": SECRET_NOTES})
+        finally:
+            tx.rollback()
+            other.close()
+
+        payload = assert_error(response, 503, "database_cancelled")
+        assert payload["message"] == api.CANCELLED_MESSAGE
+        assert "busy" not in payload["message"] and "lock" not in payload["message"]
+        assert "Retry-After" not in response.headers
+        assert "QueryCanceled" in caplog.text and "sqlstate=57014" in caplog.text
+        assert "Database statement cancelled" in caplog.text
+        records = [r for r in caplog.records if r.name.startswith("student_root") and r.levelno >= logging.WARNING]
+        assert [r.levelname for r in records] == ["WARNING"]
+        check_privacy(caplog, response, SECRET_NOTES, iid, sid, "PGTEST-CANCEL")
+        assert_unchanged(engine, iid)
+        assert patch(c, iid, {"status": "completed"})["status"] == "completed"       # works once free
+
+
+def test_terminated_connection_is_still_an_outage(api_engine, engine, monkeypatch, caplog):
+    # Unchanged behaviour: the server ends the request's connection
+    # (pg_terminate_backend, as on a shutdown or an administrator's kill):
+    # 503 database_unavailable, logged as an ERROR, no Retry-After.
+    monkeypatch.setattr(logging.getLogger("student_root"), "propagate", True)
+    with TestClient(api.app, raise_server_exceptions=False) as c:
+        sid = new_student(c, "PGTEST-KILL")
+        iid = create(c, sid)["id"]
+
+        other = engine.connect()
+        tx = other.begin()
+        other.execute(text("SELECT 1 FROM interventions WHERE id = :id FOR UPDATE"), {"id": iid})
+        try:
+            with caplog.at_level(logging.WARNING, logger="student_root"):
+                thread, result = run_in_thread(lambda: c.patch(
+                    f"/interventions/{iid}", json={"status": "completed", "outcome_notes": SECRET_NOTES}))
+                pid = wait_for_lock_wait(engine)
+                with engine.connect() as admin:
+                    assert admin.execute(text("SELECT pg_terminate_backend(:pid)"), {"pid": pid}).scalar()
+                thread.join(timeout=15)
+        finally:
+            tx.rollback()
+            other.close()
+
+        assert "error" not in result, result.get("error")
+        response = result["value"]
+        assert_error(response, 503, "database_unavailable")
+        assert "Retry-After" not in response.headers
+        assert "Database unavailable" in caplog.text
+        assert [r.levelname for r in caplog.records
+                if r.name.startswith("student_root") and r.levelno >= logging.WARNING] == ["ERROR"]
+        check_privacy(caplog, response, SECRET_NOTES, iid, sid, "PGTEST-KILL")
+        assert_unchanged(engine, iid)
+        # The pool replaces the dead connection; the next request works.
+        assert patch(c, iid, {"status": "completed"})["status"] == "completed"

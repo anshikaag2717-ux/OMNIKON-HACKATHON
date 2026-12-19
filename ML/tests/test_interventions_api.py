@@ -406,6 +406,9 @@ def _failing_db(sqlstate):
 
 @pytest.mark.parametrize("sqlstate,status,error,level,retry_after", [
     ("55P03", 503, "database_busy", "WARNING", "5"),            # lock_not_available
+    ("40P01", 503, "database_busy", "WARNING", "5"),            # deadlock_detected
+    ("40001", 503, "database_busy", "WARNING", "5"),            # serialization_failure
+    ("57014", 503, "database_cancelled", "WARNING", None),      # query_canceled: not called busy
     ("08006", 503, "database_unavailable", "ERROR", None),      # connection failure
     ("57P01", 503, "database_unavailable", "ERROR", None),      # server shutting down
     (None, 503, "database_unavailable", "ERROR", None),
@@ -424,6 +427,11 @@ def test_lock_timeout_is_busy_not_an_outage(monkeypatch, caplog, sqlstate, statu
 
     assert response.status_code == status and response.json()["error"] == error
     assert response.headers.get("Retry-After") == retry_after
+    message = response.json()["message"]
+    if error == "database_busy":
+        assert message == api.BUSY_MESSAGE and "another request" not in message
+    if error == "database_cancelled":
+        assert message == api.CANCELLED_MESSAGE and "busy" not in message and "lock" not in message
     records = [r for r in caplog.records if r.name.startswith("student_root") and "PATCH" in r.getMessage()]
     assert [r.levelname for r in records] == [level]
     assert "PATCH /interventions/{intervention_id}" in caplog.text

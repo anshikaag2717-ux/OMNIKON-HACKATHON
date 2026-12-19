@@ -181,7 +181,7 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: Literal["invalid_input", "not_found", "conflict", "model_unavailable",
-                   "database_unavailable", "database_busy", "internal_error"]
+                   "database_unavailable", "database_busy", "database_cancelled", "internal_error"]
     message: str
     detail: list[ErrorDetail] = []
 
