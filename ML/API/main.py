@@ -43,6 +43,9 @@ from .config import API_VERSION, configure_logging, cors_origins  # noqa: E402
 from .db import database  # noqa: E402
 from .db import assessments as assessment_repository  # noqa: E402
 from .db.assessments import AssessmentNotFound  # noqa: E402
+from .db.interventions import (  # noqa: E402
+    AssessmentNotForStudent, InterventionClosed, InterventionNotFound, InvalidTransition,
+)
 from .db.database import get_db  # noqa: E402
 from .db.students import DuplicateStudentCode, StudentHasHistory, StudentNotFound  # noqa: E402
 from .model_state import ModelProvider  # noqa: E402
@@ -67,6 +70,7 @@ try:
     )
     from .students import router as students_router  # noqa: E402  (uses the same schemas)
     from .assessments import router as assessments_router  # noqa: E402
+    from .interventions import router as interventions_router  # noqa: E402
 except MetadataError as exc:
     logger.critical("Cannot start the API: %s", exc)
     raise
@@ -203,6 +207,42 @@ async def assessment_not_found(request: Request, exc: AssessmentNotFound):
                   [{"field": "assessment_id", "message": "No assessment has this id.", "type": "not_found"}])
 
 
+@app.exception_handler(InterventionNotFound)
+async def intervention_not_found(request: Request, exc: InterventionNotFound):
+    return _error(404, "not_found", "Intervention not found.",
+                  [{"field": "intervention_id", "message": "No intervention has this id.", "type": "not_found"}])
+
+
+@app.exception_handler(AssessmentNotForStudent)
+async def assessment_not_for_student(request: Request, exc: AssessmentNotForStudent):
+    # One answer for "no such assessment" and "another student's assessment",
+    # so the response does not reveal other students' assessment ids.
+    return _error(422, "invalid_input", "The request has 1 invalid field(s).",
+                  [{"field": "assessment_id", "message": "No assessment with this id belongs to this student.",
+                    "type": "assessment_not_for_student"}])
+
+
+@app.exception_handler(InvalidTransition)
+async def invalid_transition(request: Request, exc: InvalidTransition):
+    if exc.current in ("completed", "cancelled"):
+        reason = (f"A {exc.current} intervention is closed and cannot be reopened; "
+                  "create a new intervention instead.")
+    else:
+        reason = "Status moves forward only: planned -> in_progress -> completed or cancelled."
+    return _error(409, "conflict", f"Cannot change status from {exc.current} to {exc.requested}. {reason}",
+                  [{"field": "status", "message": "Status change not allowed.", "type": "invalid_transition"}])
+
+
+@app.exception_handler(InterventionClosed)
+async def intervention_closed(request: Request, exc: InterventionClosed):
+    return _error(
+        409, "conflict",
+        f"The intervention is {exc.status}: only outcome_notes can be changed (and not removed).",
+        [{"field": field, "message": "Cannot be changed on a closed intervention.", "type": "intervention_closed"}
+         for field in exc.fields],
+    )
+
+
 @app.exception_handler(DuplicateStudentCode)
 async def duplicate_student_code(request: Request, exc: DuplicateStudentCode):
     return _error(409, "conflict", "A student with this student_code already exists.",
@@ -309,7 +349,7 @@ async def database_programming_error(request: Request, exc: ProgrammingError):
     sqlstate = getattr(exc.orig, "sqlstate", None)
     if sqlstate in _SCHEMA_MISSING:
         logger.error("Database schema missing or out of date on %s %s (%s): run 'alembic upgrade head' "
-                     "from ML/", request.method, request.url.path, _SCHEMA_MISSING[sqlstate])
+                     "from ML/", request.method, _route_path(request), _SCHEMA_MISSING[sqlstate])
         return _error(503, "database_unavailable", "The database is not available. Try again later.")
     # Any other ProgrammingError is a bug in our SQL: same as an unexpected error.
     _log_database_error(logging.ERROR, "Unhandled database error", request, exc)
@@ -326,7 +366,7 @@ async def unexpected_errors(request: Request, call_next):
         if _database_error_in(exc) is not None:
             _log_database_error(logging.ERROR, "Unhandled database error", request, exc)
         else:
-            logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+            logger.exception("Unhandled error on %s %s", request.method, _route_path(request))
         return _error(500, "internal_error", "An unexpected error occurred.")
 
 
@@ -425,3 +465,4 @@ def assess_and_store(student_id: uuid.UUID, student: StudentData, response: Resp
 
 app.include_router(students_router)
 app.include_router(assessments_router)
+app.include_router(interventions_router)

@@ -591,3 +591,192 @@ class AssessmentList(BaseModel):
     limit: int
     offset: int
     assessment_note: str
+
+
+# ============================================================
+# INTERVENTIONS (M3 Stage 4)
+# ============================================================
+#
+# Interventions record advisor actions for synthetic/demo students. Free-text
+# fields (description, outcome_notes) can hold sensitive information about a
+# student: they are never logged, never echoed in error messages, and
+# outcome_notes is left out of list responses (it is in the single-item
+# responses only).
+
+from datetime import date  # noqa: E402
+
+from pydantic import BeforeValidator  # noqa: E402
+
+from .db.interventions import OPEN_STATUSES  # noqa: E402
+from .db.models import INTERVENTION_PRIORITIES, INTERVENTION_STATUSES, Intervention  # noqa: E402
+
+# Limits for the free-text columns, which are unbounded TEXT in the database.
+INTERVENTION_DESCRIPTION_MAX = 2000
+INTERVENTION_NOTES_MAX = 4000
+DUE_DATE_RANGE = (date(ENROLLMENT_YEAR_RANGE[0], 1, 1), date(ENROLLMENT_YEAR_RANGE[1], 12, 31))
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def _bounded_text(limit, description):
+    # Same rules as the student text fields (_text): strict string, surrounding
+    # whitespace removed, not blank, NFC, length checked after NFC, no NUL.
+    return Annotated[
+        str,
+        StringConstraints(strict=True, strip_whitespace=True, min_length=1),
+        AfterValidator(_nfc),
+        AfterValidator(_max_length(limit)),
+        AfterValidator(_no_nul),
+        Field(description=description, json_schema_extra={"minLength": 1, "maxLength": limit}),
+    ]
+
+
+def _iso_date(value):
+    # Only "YYYY-MM-DD" strings (or date objects): Pydantic's lax date parsing
+    # would otherwise also read numbers as Unix timestamps.
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str) and _ISO_DATE.fullmatch(value):
+        return value
+    raise PydanticCustomError("date_format", "Date should be in YYYY-MM-DD format")
+
+
+def _intervention_column_length(name):
+    return Intervention.__table__.c[name].type.length
+
+
+InterventionType = _bounded_text(
+    _intervention_column_length("intervention_type"),
+    "Kind of action, free text (e.g. a recommendation type such as academic_support). "
+    "Surrounding spaces are removed.",
+)
+InterventionDescription = _bounded_text(INTERVENTION_DESCRIPTION_MAX, "What will be done. Not blank.")
+AssignedTo = _bounded_text(
+    _intervention_column_length("assigned_to"),
+    "Advisor responsible (free text, e.g. an advisor code). Synthetic/demo values only.",
+)
+OutcomeNotes = _bounded_text(INTERVENTION_NOTES_MAX, "What happened. Not blank; never logged.")
+DueDate = Annotated[
+    date,
+    BeforeValidator(_iso_date),
+    Field(ge=DUE_DATE_RANGE[0], le=DUE_DATE_RANGE[1],
+          description=f"Due date, YYYY-MM-DD ({DUE_DATE_RANGE[0].year}-{DUE_DATE_RANGE[1].year})."),
+]
+Priority = Annotated[Literal[INTERVENTION_PRIORITIES], Field(description="One of " + ", ".join(INTERVENTION_PRIORITIES) + ".")]
+Status = Annotated[Literal[INTERVENTION_STATUSES], Field(description="One of " + ", ".join(INTERVENTION_STATUSES) + ".")]
+
+INTERVENTION_EXAMPLE = {
+    "intervention_type": "academic_support",
+    "description": "Weekly mentoring session on study planning.",
+    "priority": "High",
+    "assigned_to": "ADVISOR-01",
+    "due_date": "2027-01-15",
+}
+
+
+class InterventionCreate(BaseModel):
+    """
+    A new intervention for the student in the URL. It starts as planned (or
+    in_progress); completing or cancelling is done with PATCH, so that
+    completed_at is always set by the server.
+    """
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [INTERVENTION_EXAMPLE]})
+
+    intervention_type: InterventionType
+    description: InterventionDescription
+    priority: Priority
+    status: Literal[OPEN_STATUSES] = Field("planned", description="planned (default) or in_progress.")
+    assigned_to: Optional[AssignedTo] = None
+    due_date: Optional[DueDate] = None
+    assessment_id: Optional[uuid.UUID] = Field(
+        None, description="Optional: one of this student's risk assessments that prompted the action."
+    )
+    outcome_notes: Optional[OutcomeNotes] = None
+
+
+class InterventionUpdate(BaseModel):
+    """
+    Partial update: send only the fields to change. assigned_to, due_date,
+    assessment_id and outcome_notes may be set to null to clear them; the
+    other fields cannot be null.
+    """
+
+    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [
+        {"status": "completed", "outcome_notes": "Student attended three sessions."}]})
+
+    # Defaults are not validated: an omitted field stays None (= unchanged),
+    # while an explicit null fails the type check for the non-nullable fields.
+    intervention_type: InterventionType = None
+    description: InterventionDescription = None
+    priority: Priority = None
+    status: Status = None
+    assigned_to: Optional[AssignedTo] = None
+    due_date: Optional[DueDate] = None
+    assessment_id: Optional[uuid.UUID] = None
+    outcome_notes: Optional[OutcomeNotes] = None
+
+    @model_validator(mode="after")
+    def _not_empty(self):
+        if not self.model_fields_set:
+            raise ValueError("Send at least one field to update")
+        return self
+
+    def changes(self):
+        return self.model_dump(exclude_unset=True)
+
+
+class InterventionSummary(BaseModel):
+    """
+    An intervention in a list. The student is identified by id and
+    student_code only; outcome_notes is left out of lists (see
+    has_outcome_notes and GET /interventions/{id}).
+    """
+
+    id: uuid.UUID
+    student_id: uuid.UUID
+    student_code: str
+    assessment_id: Optional[uuid.UUID]
+    intervention_type: str
+    description: str
+    assigned_to: Optional[str]
+    status: Literal[INTERVENTION_STATUSES]
+    priority: Literal[INTERVENTION_PRIORITIES]
+    created_at: datetime
+    due_date: Optional[date]
+    completed_at: Optional[datetime] = Field(description="Set by the server when, and only when, status is completed.")
+    has_outcome_notes: bool
+
+
+class InterventionDetail(InterventionSummary):
+    outcome_notes: Optional[str]
+
+
+class InterventionListParams(BaseModel):
+    """Query parameters for the intervention lists."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    limit: int = Field(50, ge=1, le=200, description="Page size (1-200).")
+    offset: int = Field(0, ge=0, le=PG_BIGINT_MAX, description="Number of interventions to skip.")
+    status: Optional[Status] = Field(None, description="Only this status.")
+    priority: Optional[Priority] = Field(None, description="Only this priority.")
+    assigned_to: Optional[AssignedTo] = Field(None, description="Only this advisor (exact match).")
+    due_from: Optional[DueDate] = Field(None, description="Due on or after this date (YYYY-MM-DD).")
+    due_to: Optional[DueDate] = Field(None, description="Due on or before this date (YYYY-MM-DD).")
+
+    @model_validator(mode="after")
+    def _date_order(self):
+        if self.due_from and self.due_to and self.due_from > self.due_to:
+            raise PydanticCustomError("date_range", "due_from must not be after due_to")
+        return self
+
+
+class AllInterventionsParams(InterventionListParams):
+    student_id: Optional[uuid.UUID] = Field(None, description="Only this student's interventions.")
+
+
+class InterventionList(BaseModel):
+    items: list[InterventionSummary] = Field(description="Newest first (created_at, then id).")
+    total: int = Field(description="Number of interventions matching the filters (all pages).")
+    limit: int
+    offset: int
