@@ -752,3 +752,51 @@ def test_request_behind_a_stuck_lock_gets_503_instead_of_waiting(api_engine, eng
         assert c.get(f"/interventions/{iid}").json()["status"] == "planned"
         assert patch(c, iid, {"status": "completed"})["status"] == "completed"
     assert database.get_engine().pool.checkedout() == 0
+
+
+# ------------------------------------------------------------
+# Review finding M1 (after L3): the lock timeout keeps connection options
+# ------------------------------------------------------------
+
+def settings_of(engine, *names):
+    try:
+        with engine.connect() as conn:
+            return [conn.execute(text(f"SHOW {name}")).scalar() for name in names]
+    finally:
+        engine.dispose()
+
+
+def test_lock_timeout_keeps_options_from_the_url():
+    url = TEST_URL.update_query_dict({"options": "-c statement_timeout=7000 -c search_path=public"})
+    engine = database.install_lock_timeout(database.create_db_engine(url))
+    assert settings_of(engine, "statement_timeout", "search_path", "lock_timeout") == ["7s", "public", "5s"]
+
+
+def test_lock_timeout_keeps_pgoptions(monkeypatch):
+    monkeypatch.setenv("PGOPTIONS", "-c statement_timeout=9000")
+    engine = database.install_lock_timeout(database.create_db_engine(TEST_URL))
+    assert settings_of(engine, "statement_timeout", "lock_timeout") == ["9s", "5s"]
+
+
+def test_a_configured_lock_timeout_is_not_overridden():
+    url = TEST_URL.update_query_dict({"options": "-c lock_timeout=2000"})
+    engine = database.install_lock_timeout(database.create_db_engine(url))
+    assert settings_of(engine, "lock_timeout") == ["2s"]
+
+
+def test_lock_timeout_survives_rollback_and_pool_reuse():
+    # Set outside any transaction: the pool's rollback on return must not undo it.
+    engine = database.install_lock_timeout(database.create_db_engine(TEST_URL, pool_size=1, max_overflow=0))
+    try:
+        factory = sessionmaker(bind=engine)
+        with factory() as session:
+            first = session.execute(text("SELECT pg_backend_pid()")).scalar()
+            session.rollback()
+        with engine.connect() as conn:
+            conn.begin()
+            conn.rollback()
+        with engine.connect() as conn:
+            assert conn.execute(text("SELECT pg_backend_pid()")).scalar() == first      # the same connection
+            assert conn.execute(text("SHOW lock_timeout")).scalar() == "5s"
+    finally:
+        engine.dispose()

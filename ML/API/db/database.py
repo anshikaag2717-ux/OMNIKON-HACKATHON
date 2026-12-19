@@ -27,7 +27,7 @@ from pathlib import Path
 import os
 
 from dotenv import dotenv_values
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, event
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session, sessionmaker
@@ -117,15 +117,42 @@ def create_db_engine(url=None, **kwargs):
 LOCK_TIMEOUT_MS = 5000
 
 
-def api_engine_options():
-    return {"connect_args": {"options": f"-c lock_timeout={int(LOCK_TIMEOUT_MS)}"}}
+def _set_default_lock_timeout(dbapi_connection, connection_record):
+    """
+    Engine "connect" hook: SET lock_timeout on each new connection, unless
+    one is already configured (e.g. options=-c lock_timeout=... in
+    DATABASE_URL, PGOPTIONS, or the role/database defaults), which is kept.
+
+    Set with a plain SET after connecting, not through the connection's
+    "options" parameter: that would replace any options given in
+    DATABASE_URL or PGOPTIONS (statement_timeout, search_path, or a hosted
+    provider's routing setting). Run in autocommit mode so the setting is not
+    undone by the rollback the pool performs when a connection is returned.
+    """
+
+    previous = dbapi_connection.autocommit
+    dbapi_connection.autocommit = True
+    try:
+        with dbapi_connection.cursor() as cursor:
+            cursor.execute("SHOW lock_timeout")
+            if cursor.fetchone()[0] == "0":                    # PostgreSQL's default: wait forever
+                cursor.execute(f"SET lock_timeout = {int(LOCK_TIMEOUT_MS)}")
+    finally:
+        dbapi_connection.autocommit = previous
+
+
+def install_lock_timeout(engine):
+    """Give every new connection of ``engine`` the API's default lock timeout (see LOCK_TIMEOUT_MS)."""
+
+    event.listen(engine, "connect", _set_default_lock_timeout)
+    return engine
 
 
 @lru_cache(maxsize=1)
 def get_engine():
     """The process-wide engine (connection pool) of the API, created on first use."""
 
-    return create_db_engine(**api_engine_options())
+    return install_lock_timeout(create_db_engine())
 
 
 @lru_cache(maxsize=1)
