@@ -1,8 +1,10 @@
 # Student Root (EarlyWatch)
 
-## Advisor triage and decision-support prototype
+## Student Success Platform
 
-> **Demo only. Synthetic data only.** Student Root has **no authentication**: anyone who can reach the API can read, create and change every student, assessment and intervention. It must **not** be exposed publicly or used with real student information. The risk model was trained on a public Kaggle benchmark dataset of **unverified provenance** and is **not validated** for any real institution.
+Student Root helps college advisors, student affairs staff and academic mentors see which students may need support, record what was done and follow it through.
+
+> **Prototype: fictional records only.** The local sample workspace contains fictional students and advisors only. Student Root has **no authentication**: anyone who can reach the API can read, create and change every student, assessment and intervention. It must **not** be exposed publicly or used with real student information. The risk model was trained on a public Kaggle benchmark dataset of **unverified provenance** and is **not validated** for any real institution.
 
 A student usually doesn't decide to drop out overnight. Low attendance, falling grades, missed assignments, stress or financial pressure build up over time, and the signals are scattered. Student Root brings them together so an advisor can decide **who to check in with first**, see **which signals the model associated with the estimate**, and **track the follow-up**:
 
@@ -18,11 +20,12 @@ A risk band is a **priority signal for advisor attention**, not a prediction of 
 
 | Area | Features |
 | ---- | -------- |
-| **Dashboard** | Student, high-priority, open and overdue intervention counts; students by latest risk band; interventions by status; priority queue (highest latest estimate first); recent assessments; open interventions by due date. Every figure comes from the API. |
-| **Students** | Search (code or name), filters (latest risk band, year, department), sort by code or by risk, pagination, create, edit, delete (refused when the student has history), detail page with assessment history and interventions. |
-| **Risk assessment** | Pick a student, enter the model's inputs (form generated from `/model-info`, with valid ranges and optional fields), get the band, estimate, relative percentile, contributing factors and possible support, saved as an immutable history record. |
-| **Interventions** | Create (optionally linked to one of the student's assessments, or prefilled from a recommendation), list and filter (state, status, priority, advisor, due range), assign, schedule, edit, record outcome notes, start, complete, cancel. Closed interventions cannot be reopened (history is kept); a follow-up intervention is offered instead. |
-| **Model & limits** | Model version and type, band definitions and cut-offs, recorded evaluation figures (including a GPA-only baseline), and the limitations above. |
+| **Dashboard** | Student, high-priority, open and overdue intervention counts; students by latest risk level; interventions by status (with the number of interventions recorded); priority queue (highest latest estimate first); recent assessments (newest first); open interventions by due date. Every figure comes from the API. |
+| **Students** | Name, student ID, department and year, latest risk level, advisors on open interventions, open intervention count. Search (ID or name), filters (latest risk level, year, department), sort by ID or by risk, pagination, create, edit, delete (refused when the student has history), detail page with assessment history and interventions. |
+| **Assessments** | Every saved assessment, newest first, filterable by risk level. **New assessment**: pick a student, enter the model's inputs (form generated from `/model-info`, with valid ranges and optional fields; the model's broad department is preselected from the student's programme), get the risk level, estimate, relative percentile, contributing factors and possible support, saved as an immutable history record. |
+| **Interventions** | Create (optionally linked to one of the student's assessments, or prefilled from a recommendation), list and filter (state, status, priority, advisor, due range), assign an advisor (suggested from advisors already in use), schedule, edit, record outcome notes, start, complete, cancel. Closed interventions cannot be reopened (history is kept); a follow-up intervention is offered instead. |
+| **Advisors** | Read-only caseloads derived from intervention assignments: students, open, overdue, completed and cancelled interventions per advisor, linking to that advisor's interventions. There is no advisor resource in the backend yet (see limitations). |
+| **About the risk model** | Linked from the sidebar footer and from every assessment result rather than the main navigation: model version and type, risk-level definitions and cut-offs, recorded evaluation figures (including a GPA-only baseline), the access-control warning and the validation limitations above. |
 
 Light and dark themes (following the OS until toggled), and a responsive layout down to phone width.
 
@@ -126,15 +129,17 @@ npm run dev
 
 Open `http://localhost:5173`. The frontend calls `http://127.0.0.1:8000` unless `VITE_API_URL` is set (see `frontend/.env.example`).
 
-### 7. Optional: synthetic demo data
+### 7. Optional: the sample workspace
 
-With the API running and migrated, create 24 clearly labelled fictional students (`DEMO-0001` ... `Demo Student 24`), assessments and interventions through the public API:
+With the API running (model loaded) and the database migrated, load the fictional sample workspace through the public API:
 
 ```powershell
-ML\.venv\Scripts\python.exe ML\scripts\seed_demo.py
+ML\.venv\Scripts\python.exe ML\scripts\seed_sample_workspace.py
 ```
 
-Re-running skips codes that already exist. Never run it against a database holding real data.
+It creates 36 fictional students with Indian names and institutional-style IDs (`SR<intake year><programme><roll>`, e.g. `SR26CSE001`) across Computer Science, Information Technology, Electronics and Communication, Mechanical Engineering, Business Administration and Applied Sciences; assessment histories scored by the real model (4 students are left unassessed); and interventions in every status assigned to five fictional advisors (Dr. Neha Kapoor, Rahul Mehta, Priyanka Nair, Ankit Malhotra, Sneha Kulkarni), each mentoring one or two departments. No contact details or other personal identifiers are created. The UI marks the workspace with a discreet "Sample workspace · fictional records" label.
+
+The script is idempotent and never changes an existing student: a student ID that already exists is skipped (or, if it has no history at all, its sample history is added), so re-running creates no duplicate students, assessments or interventions. Nothing is seeded when the application starts. Never run it against a database holding real data.
 
 ---
 
@@ -215,6 +220,9 @@ Serve `frontend/dist/` from any static host. The app uses hash routes (`#/studen
 * **Interventions cannot be reopened** once completed or cancelled (to preserve the completion record); create a follow-up instead.
 * **Pagination is offset-based**: concurrent writes between page requests can move items between pages.
 * **No automated frontend tests**; the frontend is checked by lint, production build and manual end-to-end runs against the real API.
+* **Advisors are names on interventions**, not a managed resource: there are no advisor profiles, contact details, caseload limits or student-level mentor assignments yet, and a typo creates a new "advisor". The Advisors page aggregates intervention records in the browser (up to 5,000). A proper advisor page needs a backend advisor resource (and, realistically, authentication) first.
+* **Sample assessment dates**: assessment dates are set by the server, so a seeded student's whole history carries the time of seeding.
+* **Model departments**: the model knows five broad departments (CS, Engineering, Business, Science, Arts). The assessment form preselects the closest one for a programme name; the advisor can change it.
 * **Dates**: the overdue counts and the `state=overdue` filter use the database server's current date, while the "Overdue" badge in the UI uses the browser's local date, so around midnight (or across time zones) the two can briefly disagree. Dates are shown in the user's local time zone.
 
 ---
@@ -228,12 +236,12 @@ ML/
   src/            ML service: prediction, explanations, recommendations
   models/         Saved model, feature metadata, risk bands (versioned)
   reports/        Evaluation report and figures
-  scripts/        seed_demo.py (synthetic demo data through the API)
+  scripts/        seed_sample_workspace.py (fictional sample workspace through the API)
   tests/          API, database (PostgreSQL), model and reproducibility tests
   README.md       Detailed backend, model and database documentation
 frontend/
   src/api/        HTTP client and endpoint functions
   src/components/ UI primitives, charts, forms
-  src/lib/        Data loading, routing, theme, formatting
-  src/pages/      Dashboard, Students, StudentDetail, Assess, Interventions, About
+  src/lib/        Data loading, routing, theme, formatting, advisor caseloads
+  src/pages/      Dashboard, Students, StudentDetail, Assessments, Assess, Interventions, Advisors, About
 ```

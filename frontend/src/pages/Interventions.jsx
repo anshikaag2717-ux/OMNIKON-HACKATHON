@@ -3,6 +3,7 @@ import { api, PRIORITIES, STATUSES, STATUS_LABELS } from "../api/endpoints.js";
 import { InterventionCreateForm, InterventionEditor } from "../components/InterventionForms.jsx";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Pagination, PriorityBadge, Spinner, StatusBadge } from "../components/ui.jsx";
 import { formatDate, humanize } from "../lib/format.js";
+import { useAdvisorNames } from "../lib/advisors.js";
 import { navigate, useResource } from "../lib/hooks.js";
 
 const LIMIT = 20;
@@ -11,13 +12,9 @@ const KEYS = ["state", "status", "priority", "assigned_to", "due_from", "due_to"
 export default function Interventions({ query }) {
   const filters = Object.fromEntries(KEYS.map((k) => [k, query[k] || ""]));
   const offset = Math.max(0, Number(filters.offset) || 0);
-  const [advisor, setAdvisor] = useState(filters.assigned_to);
-  // Show the URL's advisor filter in the input when the URL changes from outside.
-  const [seenAdvisor, setSeenAdvisor] = useState(filters.assigned_to);
-  if (seenAdvisor !== filters.assigned_to) {
-    setSeenAdvisor(filters.assigned_to);
-    setAdvisor(filters.assigned_to);
-  }
+  const advisors = useAdvisorNames();
+  // Keep a name from the URL selectable even if no intervention carries it any more.
+  const advisorOptions = [...new Set([...(advisors.data || []), ...(filters.assigned_to ? [filters.assigned_to] : [])])];
   const [openId, setOpenId] = useState(null);
   const [followUp, setFollowUp] = useState(null);
 
@@ -31,7 +28,7 @@ export default function Interventions({ query }) {
   return (
     <div className="page">
       <PageHeader eyebrow="Follow-up" title="Interventions"
-        description="Actions advisors plan or take for students. Open an item to assign, schedule, record notes or change its status." />
+        description="Support planned or provided for students. Open an item to assign an advisor, set a due date, record notes or update its status." />
 
       <Card padded={false}>
         <div className="toolbar">
@@ -49,10 +46,10 @@ export default function Interventions({ query }) {
             <option value="">Any priority</option>
             {PRIORITIES.map((p) => <option key={p}>{p}</option>)}
           </select>
-          <form className="inline-form" onSubmit={(e) => { e.preventDefault(); update({ assigned_to: advisor.trim() }); }}>
-            <input aria-label="Assigned advisor (exact)" placeholder="Advisor code" value={advisor}
-              onChange={(e) => setAdvisor(e.target.value)} maxLength={200} className="toolbar-narrow" />
-          </form>
+          <select aria-label="Assigned advisor" value={filters.assigned_to} onChange={(e) => update({ assigned_to: e.target.value })}>
+            <option value="">Any advisor</option>
+            {advisorOptions.map((name) => <option key={name} value={name}>{name}</option>)}
+          </select>
           <label className="inline-label">Due from
             <input type="date" value={filters.due_from} onChange={(e) => update({ due_from: e.target.value })} />
           </label>
@@ -63,7 +60,7 @@ export default function Interventions({ query }) {
             <option value="created">Newest first</option>
             <option value="due">Due soonest</option>
           </select>
-          {filtered && <Button size="sm" variant="ghost" onClick={() => { setAdvisor(""); navigate("/interventions", { sort: filters.sort }); }}>Clear filters</Button>}
+          {filtered && <Button size="sm" variant="ghost" onClick={() => navigate("/interventions", { sort: filters.sort })}>Clear filters</Button>}
         </div>
 
         {error ? <ErrorState error={error} onRetry={reload} /> : !data ? <Spinner /> : data.items.length === 0 && data.total > 0 ? (
@@ -79,7 +76,7 @@ export default function Interventions({ query }) {
               <thead>
                 <tr>
                   <th>Intervention</th><th>Student</th><th>Priority</th><th>Status</th>
-                  <th>Assigned</th><th>Due</th><th>Completed</th>
+                  <th>Advisor</th><th>Due</th><th>Completed</th>
                 </tr>
               </thead>
               <tbody>

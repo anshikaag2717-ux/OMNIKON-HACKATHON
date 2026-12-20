@@ -100,6 +100,22 @@ def test_list_items_carry_latest_assessment_and_open_interventions(client):
     assert items["T-A"]["open_interventions"] == 1                 # the completed one is not open
     assert items["T-B"]["latest_assessment"] is None
     assert items["T-B"]["open_interventions"] == 0
+    assert items["T-A"]["open_intervention_advisors"] == []        # the open one is unassigned
+    assert items["T-B"]["open_intervention_advisors"] == []
+
+
+def test_list_items_name_advisors_of_open_interventions_only(client):
+    a = student(client, "T-ADV")
+    intervene(client, a["id"], assigned_to="Rahul Mehta")
+    intervene(client, a["id"], assigned_to="Dr. Neha Kapoor")
+    intervene(client, a["id"], assigned_to="Rahul Mehta")          # listed once
+    intervene(client, a["id"])                                     # unassigned: not listed
+    done = intervene(client, a["id"], assigned_to="Sneha Kulkarni")
+    assert client.patch(f"/interventions/{done['id']}", json={"status": "completed"}).status_code == 200
+
+    item = client.get("/students", params={"q": "T-ADV"}).json()["items"][0]
+    assert item["open_interventions"] == 4
+    assert item["open_intervention_advisors"] == ["Dr. Neha Kapoor", "Rahul Mehta"]   # sorted, closed excluded
 
 
 def test_single_student_response_is_unchanged(client):

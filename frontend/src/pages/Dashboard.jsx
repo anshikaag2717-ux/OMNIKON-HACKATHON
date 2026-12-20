@@ -3,7 +3,7 @@ import { api, STATUS_LABELS } from "../api/endpoints.js";
 import { BarList, ShareBar } from "../components/charts.jsx";
 import { InterventionEditor } from "../components/InterventionForms.jsx";
 import { Button, Card, EmptyState, ErrorState, Link, PageHeader, PriorityBadge, RiskBadge, Spinner, StatusBadge } from "../components/ui.jsx";
-import { formatDate, formatDateTime, formatPercentile, formatProbability, humanize } from "../lib/format.js";
+import { formatDate, formatDateTime, formatProbability, humanize } from "../lib/format.js";
 import { navigate, useResource } from "../lib/hooks.js";
 
 function Stat({ label, value, note, to }) {
@@ -15,6 +15,10 @@ function Stat({ label, value, note, to }) {
     </>
   );
   return to ? <a className="stat stat-link" href={`#${to}`}>{body}</a> : <div className="stat">{body}</div>;
+}
+
+function interventionTotal(summary) {
+  return Object.values(summary.interventions_by_status).reduce((sum, n) => sum + n, 0);
 }
 
 export default function Dashboard() {
@@ -38,8 +42,8 @@ export default function Dashboard() {
     <div className="page">
       <PageHeader
         eyebrow="Overview"
-        title="Advisor dashboard"
-        description="Who may need support, based on the latest stored assessments. Risk bands are priority signals for advisors, not predictions of outcomes."
+        title="Student success dashboard"
+        description="Risk indicators help prioritize support. They should not determine a student's academic future."
         actions={<>
           <Button onClick={refreshAll}>Refresh</Button>
           <Button variant="primary" onClick={() => navigate("/assess")}>New assessment</Button>
@@ -49,18 +53,18 @@ export default function Dashboard() {
       {summary.error ? <ErrorState error={summary.error} onRetry={summary.reload} /> : (
         <section className="stats-grid" aria-busy={summary.loading}>
           <Stat label="Students" value={s?.total_students} note={s ? `${s.assessed_students} assessed` : ""} to="/students" />
-          <Stat label="High priority" value={s?.latest_risk_levels.High} note="Latest assessment in High band" to="/students?risk_level=High" />
+          <Stat label="High priority" value={s?.latest_risk_levels.High} note="Based on each student's latest assessment" to="/students?risk_level=High" />
           <Stat label="Open interventions" value={s?.open_interventions}
             note={s ? `${s.unassigned_open_interventions} unassigned` : ""} to="/interventions" />
-          <Stat label="Overdue" value={s?.overdue_interventions} note="Open and past due date" to="/interventions?state=overdue" />
+          <Stat label="Overdue" value={s?.overdue_interventions} note="Open and past the due date" to="/interventions?state=overdue" />
         </section>
       )}
 
       {!summary.error && <div className="grid-2">
-        <Card title="Students by latest risk band" subtitle="Each student counted once, by their newest assessment.">
+        <Card title="Students by risk level" subtitle="Each student is counted once, by their latest assessment.">
           {!s ? <Spinner /> : (
             <ShareBar
-              label="Students by latest risk band"
+              label="Students by risk level"
               total={s.total_students}
               segments={[
                 { key: "High", label: "High priority", value: s.latest_risk_levels.High, className: "fill-high" },
@@ -71,7 +75,8 @@ export default function Dashboard() {
             />
           )}
         </Card>
-        <Card title="Interventions by status" subtitle={s ? `${s.total_assessments} assessments stored in total` : ""}>
+        <Card title="Interventions by status"
+          subtitle={s ? `${interventionTotal(s)} interventions recorded · ${s.open_interventions} open` : ""}>
           {!s ? <Spinner /> : (
             <BarList
               label="Interventions by status"
@@ -83,12 +88,12 @@ export default function Dashboard() {
       </div>}
 
       <div className="grid-2">
-        <Card title="Priority queue" subtitle="Students ordered by their latest estimated risk."
+        <Card title="Priority queue" subtitle="Students with the highest latest risk indicator first."
           actions={<Link to="/students?sort=risk">View all</Link>} padded={false}>
           {queue.error ? <ErrorState error={queue.error} onRetry={queue.reload} compact /> : !queue.data ? <Spinner /> :
             queue.data.items.length === 0 ? (
               <EmptyState title="No students yet" action={<Button onClick={() => navigate("/students", { new: 1 })}>Add a student</Button>}>
-                Add synthetic students to start.
+                Add a student to start.
               </EmptyState>
             ) : (
               <ul className="list">
@@ -110,7 +115,7 @@ export default function Dashboard() {
             )}
         </Card>
 
-        <Card title="Recent assessments" actions={<Link to="/assess">New assessment</Link>} padded={false}>
+        <Card title="Recent assessments" subtitle="Newest first." actions={<Link to="/assessments">View all</Link>} padded={false}>
           {recent.error ? <ErrorState error={recent.error} onRetry={recent.reload} compact /> : !recent.data ? <Spinner /> :
             recent.data.items.length === 0 ? <EmptyState title="No assessments yet">Run an assessment for a student to see it here.</EmptyState> : (
               <ul className="list">
@@ -122,7 +127,6 @@ export default function Dashboard() {
                         <span className="muted">{formatDateTime(a.assessment_date)}</span>
                       </div>
                       <div className="list-row-end">
-                        <span className="muted">{formatPercentile(a.relative_risk_percentile)} pct.</span>
                         <RiskBadge level={a.risk_level} />
                       </div>
                     </a>

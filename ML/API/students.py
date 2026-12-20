@@ -49,8 +49,8 @@ def list_students(params: Annotated[StudentListParams, Query()], db: DB):
     """
     Students, paginated: filter by department, semester, latest risk band or a
     search text (student_code or name); order by student_code (default) or by
-    latest risk. Each item adds the student's latest assessment (summary) and
-    number of open interventions.
+    latest risk. Each item adds the student's latest assessment (summary), the
+    number of open interventions and the advisors assigned to them.
     """
 
     rows, total = repository.list_students(
@@ -60,7 +60,7 @@ def list_students(params: Annotated[StudentListParams, Query()], db: DB):
     status = repository.triage_status(db, [row.id for row in rows])
     items = []
     for row in rows:
-        latest, open_count = status[row.id]
+        latest, open_count, advisors = status[row.id]
         items.append({
             **StudentRead.model_validate(row).model_dump(),
             "latest_assessment": None if latest is None else {
@@ -69,6 +69,7 @@ def list_students(params: Annotated[StudentListParams, Query()], db: DB):
                 "model_version": latest.model_version, "assessment_date": latest.assessment_date,
             },
             "open_interventions": open_count,
+            "open_intervention_advisors": advisors,
         })
     return {"items": items, "total": total, "limit": params.limit, "offset": params.offset}
 

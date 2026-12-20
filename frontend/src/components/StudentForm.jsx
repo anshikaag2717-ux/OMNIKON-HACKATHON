@@ -53,16 +53,16 @@ export function StudentForm({ student, onClose, onSaved }) {
       }
     >
       <form id="student-form" onSubmit={submit} className="form-grid" noValidate>
-        <Alert kind="warning">Synthetic data only. Do not enter real student names or identifiers.</Alert>
+        <p className="muted small">Sample workspace: enter fictional names and IDs only.</p>
         {formError && <Alert kind="error">{formError}</Alert>}
-        <Field label="Student code" name="student_code" required error={errors.student_code}
-          hint="Letters, digits, - _ / . (stored in upper case), e.g. DEMO-0001">
+        <Field label="Student ID" name="student_code" required error={errors.student_code}
+          hint="Letters, digits, - _ / . (stored in upper case), e.g. SR26CSE001">
           <input id="student_code" value={values.student_code} onChange={set("student_code")} maxLength={50} required autoComplete="off" />
         </Field>
-        <Field label="Name" name="name" required error={errors.name}>
+        <Field label="Full name" name="name" required error={errors.name}>
           <input id="name" value={values.name} onChange={set("name")} maxLength={200} required autoComplete="off" />
         </Field>
-        <Field label="Department" name="department" required error={errors.department}>
+        <Field label="Department" name="department" required error={errors.department} hint="e.g. Computer Science">
           <input id="department" value={values.department} onChange={set("department")} maxLength={100} required />
         </Field>
         <div className="form-row">

@@ -136,8 +136,9 @@ def list_students(session, *, limit, offset, department=None, semester=None, q=N
 
 def triage_status(session, student_ids):
     """
-    {student_id: (latest assessment or None, number of open interventions)}
-    for the given students: what a student list shows next to each row.
+    {student_id: (latest assessment or None, number of open interventions,
+    advisors assigned to those open interventions)} for the given students:
+    what a student list shows next to each row.
     """
 
     from .interventions import OPEN_STATUSES   # avoids a circular import at module load
@@ -152,7 +153,16 @@ def triage_status(session, student_ids):
         .where(Intervention.student_id.in_(ids), Intervention.status.in_(OPEN_STATUSES))
         .group_by(Intervention.student_id)
     ).all())
-    return {sid: (newest.get(sid), open_counts.get(sid, 0)) for sid in ids}
+    advisors = {}
+    for sid, name in session.execute(
+        select(Intervention.student_id, Intervention.assigned_to)
+        .where(Intervention.student_id.in_(ids), Intervention.status.in_(OPEN_STATUSES),
+               Intervention.assigned_to.is_not(None))
+        .distinct()
+        .order_by(Intervention.student_id, Intervention.assigned_to)
+    ):
+        advisors.setdefault(sid, []).append(name)
+    return {sid: (newest.get(sid), open_counts.get(sid, 0), advisors.get(sid, [])) for sid in ids}
 
 
 def update_student(session, student_id, changes):

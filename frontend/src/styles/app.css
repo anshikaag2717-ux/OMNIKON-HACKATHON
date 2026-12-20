@@ -156,14 +156,33 @@
   display: none;
 }
 
-.demo-pill {
-  font-size: 0.78rem;
-  font-weight: 600;
-  color: var(--text-2);
-  background: var(--warning-soft);
+.workspace-pill {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--text-3);
   border: 1px solid var(--border);
-  border-radius: 999px;
-  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  padding: 2px 8px;
+}
+
+.nav-item-quiet {
+  font-size: 0.85rem;
+  color: var(--text-3);
+}
+
+.page-note {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid var(--primary);
+  background: var(--primary-soft);
+  color: var(--text-2);
+  font-size: 0.9rem;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.footer a {
+  color: inherit;
+  text-decoration: underline;
 }
 
 main {
@@ -228,6 +247,11 @@ main {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.card-actions {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 .back-link {
@@ -623,6 +647,10 @@ main {
   align-items: center;
   gap: 8px;
   flex-shrink: 0;
+}
+
+.nowrap {
+  white-space: nowrap;
 }
 
 .pagination {
@@ -1204,7 +1232,12 @@ main {
   .form-row { grid-template-columns: 1fr; }
   .toolbar > * { flex: 1 1 100%; }
   .toolbar-narrow { width: auto; }
-  .demo-pill { display: none; }
+  .workspace-pill-detail { display: none; }
   .list-row { flex-direction: column; align-items: flex-start; }
   .recommendations li { flex-direction: column; align-items: flex-start; }
+}
+
+/* Secondary table columns give way on narrower screens. */
+@media (max-width: 1200px) {
+  .col-optional { display: none; }
 }

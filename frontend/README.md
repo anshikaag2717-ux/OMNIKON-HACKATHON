@@ -1,6 +1,6 @@
 # Student Root frontend
 
-React 19 + Vite advisor dashboard for the Student Root API. **Demo only: synthetic data, no authentication.** See the [repository README](../README.md) for the full setup, architecture and limitations.
+React 19 + Vite frontend of Student Root, the Student Success Platform. **Prototype: fictional records only, no authentication.** See the [repository README](../README.md) for the full setup, architecture and limitations.
 
 ```powershell
 npm ci           # install exact versions from package-lock.json
@@ -20,7 +20,7 @@ npm run preview  # serve dist/ on http://localhost:4173
 | `src/api/endpoints.js` | One function per endpoint, plus the domain constants (statuses, priorities, allowed status transitions). |
 | `src/lib/hooks.js` | `useResource` (load, reload, abort stale requests), debounce, hash router, theme. |
 | `src/components/` | UI primitives (`ui.jsx`), dependency-free charts (`charts.jsx`), student and intervention forms, assessment result view. |
-| `src/pages/` | Dashboard, Students, StudentDetail, Assess, Interventions, About. |
+| `src/pages/` | Dashboard, Students, StudentDetail, Assessments, Assess (new assessment), Interventions, Advisors, About (the risk model, linked from the sidebar footer). |
 | `src/index.css`, `src/styles/app.css` | Design tokens (light and dark) and component styles. |
 
-Every number and record on screen comes from the API. Nothing is hard-coded; demo records come only from `ML/scripts/seed_demo.py` and are labelled `DEMO-...`.
+Every number and record on screen comes from the API. Nothing is hard-coded: the fictional sample workspace comes only from `ML/scripts/seed_sample_workspace.py`, and advisor names and caseloads are derived from intervention records (`src/lib/advisors.js`).

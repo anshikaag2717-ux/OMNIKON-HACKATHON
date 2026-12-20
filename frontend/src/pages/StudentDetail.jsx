@@ -24,7 +24,7 @@ function AssessmentHistory({ studentId, selectedId, onSelect, version }) {
   if (data.total === 0) {
     return <EmptyState title="No assessments yet"
       action={<Button variant="primary" onClick={() => navigate("/assess", { student: studentId })}>Run first assessment</Button>}>
-      Assessments are stored as an unchangeable history.
+      Each assessment is kept as a permanent record.
     </EmptyState>;
   }
   return (
@@ -32,7 +32,7 @@ function AssessmentHistory({ studentId, selectedId, onSelect, version }) {
       <div className="table-wrap">
         <table className="table">
           <thead>
-            <tr><th>Date</th><th>Band</th><th className="num">Estimate</th><th className="num">Percentile</th><th>Model</th></tr>
+            <tr><th>Date</th><th>Risk level</th><th className="num">Estimate</th><th className="num">Percentile</th><th>Model</th></tr>
           </thead>
           <tbody>
             {data.items.map((a) => (
@@ -67,7 +67,7 @@ function SelectedAssessment({ studentId, selectedId, version, onPlan }) {
   if (error) return <ErrorState error={error} onRetry={reload} compact />;
   if (data === null) return loading ? <Card title="Latest assessment"><Spinner /></Card> : null;
   return (
-    <Card title={selectedId ? "Selected assessment" : "Latest assessment"} subtitle="A stored snapshot; it never changes.">
+    <Card title={selectedId ? "Selected assessment" : "Latest assessment"} subtitle="Saved assessments are not edited later.">
       <AssessmentResult assessment={data} bands={info.data?.risk_bands.bands} onCreateIntervention={(r) => onPlan(r, data.id)} />
     </Card>
   );
@@ -121,6 +121,14 @@ function Interventions({ studentId, version, onOpen }) {
   );
 }
 
+/** Advisors on the student's open interventions (advisors are assigned per intervention). */
+function useOpenAdvisors(studentId, version) {
+  return useResource(async (signal) => {
+    const data = await api.listStudentInterventions(studentId, { state: "open", limit: 200 }, { signal });
+    return [...new Set(data.items.map((i) => i.assigned_to).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  }, [studentId, version]);
+}
+
 export default function StudentDetail({ id }) {
   const student = useResource((signal) => api.getStudent(id, { signal }), [id]);
   const [editing, setEditing] = useState(false);
@@ -130,6 +138,7 @@ export default function StudentDetail({ id }) {
   const [version, setVersion] = useState(0);
   const [notice, setNotice] = useState(null);
   const bump = () => setVersion((v) => v + 1);
+  const advisors = useOpenAdvisors(id, version);
 
   if (student.error) {
     return (
@@ -144,7 +153,7 @@ export default function StudentDetail({ id }) {
   const s = student.data;
 
   async function remove() {
-    if (!window.confirm(`Delete ${s.student_code}? This cannot be undone.`)) return;
+    if (!window.confirm(`Delete ${s.name} (${s.student_code})? This cannot be undone.`)) return;
     try {
       await api.deleteStudent(s.id);
       navigate("/students");
@@ -184,12 +193,12 @@ export default function StudentDetail({ id }) {
         <div className="stack">
           <Card title="Student record">
             <KeyValue items={[
-              ["Student code", <span className="mono" key="c">{s.student_code}</span>],
+              ["Student ID", <span className="mono" key="c">{s.student_code}</span>],
               ["Department", s.department],
               ["Year of study", s.semester],
               ["Enrolment year", s.enrollment_year],
-              ["Created", formatDateTime(s.created_at)],
-              ["Updated", formatDateTime(s.updated_at)],
+              ["Advisor", advisors.error ? "—" : !advisors.data ? "…" : advisors.data.length ? advisors.data.join(", ") : "Not assigned"],
+              ["Record updated", formatDateTime(s.updated_at)],
             ]} />
           </Card>
           <Card title="Interventions" actions={<Button size="sm" onClick={() => setPlanning({ preset: {} })}>Add</Button>} padded={false}>

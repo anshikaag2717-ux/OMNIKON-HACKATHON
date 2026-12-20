@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api } from "../api/endpoints.js";
 import { AssessmentResult, DECISION_SUPPORT_NOTE } from "../components/AssessmentResult.jsx";
+import { modelDepartmentFor } from "../lib/format.js";
 import { InterventionCreateForm } from "../components/InterventionForms.jsx";
 import { Alert, Button, Card, ErrorState, Field, Link, PageHeader, Spinner } from "../components/ui.jsx";
 import { navigate, useDebounced, useResource } from "../lib/hooks.js";
@@ -29,7 +30,7 @@ function StudentPicker({ selectedId, onSelect }) {
   }
   return (
     <div className="picker">
-      <input type="search" placeholder="Search students by code or name…" aria-label="Search students"
+      <input type="search" placeholder="Search by name or student ID…" aria-label="Search students"
         value={text} onChange={(e) => setText(e.target.value)} maxLength={100} autoFocus />
       {results.error ? <ErrorState error={results.error} onRetry={results.reload} compact /> : !results.data ? <Spinner /> :
         results.data.items.length === 0 ? (
@@ -58,7 +59,7 @@ function initialInputs(info, student) {
     const semester = info.inputs.categorical.find((c) => c.name === "Semester");
     if (semester?.categories.includes(student.semester)) values.Semester = student.semester;
     const dept = info.inputs.categorical.find((c) => c.name === "Department");
-    const match = dept?.categories.find((c) => c.toLowerCase() === student.department.toLowerCase());
+    const match = modelDepartmentFor(student.department, dept?.categories || []);
     if (match) values.Department = match;
   }
   return values;
@@ -94,6 +95,7 @@ function InputsForm({ info, student, onSubmit, submitting, errors }) {
         ))}
       </div>
       <h3 className="form-section">Context</h3>
+      <p className="muted small">The model groups programmes into five broad departments; the closest one is preselected.</p>
       <div className="input-grid">
         {info.inputs.categorical.map((f) => (
           <Field key={f.name} name={f.name} label={f.name.replace(/_/g, " ")} required={f.required} error={errors[f.name]}
@@ -147,9 +149,10 @@ export default function Assess({ query }) {
 
   return (
     <div className="page">
-      <PageHeader eyebrow="Risk assessment" title="New assessment"
-        description="Score a student's current signals with the risk model and save the result to their history." />
-      <Alert kind="info" title="How to read results">{DECISION_SUPPORT_NOTE}</Alert>
+      <Link to="/assessments" className="back-link">← Assessments</Link>
+      <PageHeader eyebrow="Assessments" title="New assessment"
+        description="Record a student's current academic signals. The result is saved to their assessment history." />
+      {!result && <p className="page-note">{DECISION_SUPPORT_NOTE}</p>}
 
       <Card title="1. Student">
         <StudentPicker selectedId={studentId} onSelect={select} />

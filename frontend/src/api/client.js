@@ -27,10 +27,10 @@ export class ApiError extends Error {
 }
 
 const FRIENDLY = {
-  database_unavailable: "The database is not available. Check that PostgreSQL is running and DATABASE_URL is set.",
-  database_busy: "The data is temporarily busy. Nothing was changed; try again in a few seconds.",
-  database_cancelled: "The database cancelled the operation. Nothing was changed; try again later.",
-  model_unavailable: "The risk model is not loaded on the server, so assessments are unavailable right now.",
+  database_unavailable: "Student records are temporarily unavailable. Try again in a moment.",
+  database_busy: "Student Root is busy right now. Nothing was changed; try again in a few seconds.",
+  database_cancelled: "The request could not be completed. Nothing was changed; try again later.",
+  model_unavailable: "Assessments are unavailable right now because the risk model is not loaded.",
 };
 
 function query(params) {
@@ -56,7 +56,7 @@ export async function request(method, path, { params, body, signal } = {}) {
     throw new ApiError({
       status: 0,
       code: "network_error",
-      message: `Cannot reach the API at ${API_URL}. Is the backend running?`,
+      message: "Student Root can't connect to its server right now. Check your connection and try again.",
     });
   }
 

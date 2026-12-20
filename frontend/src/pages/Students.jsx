@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { api, SEMESTERS } from "../api/endpoints.js";
 import { StudentForm } from "../components/StudentForm.jsx";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Pagination, RiskBadge, Spinner } from "../components/ui.jsx";
-import { formatDate, formatProbability } from "../lib/format.js";
+import { formatDate } from "../lib/format.js";
 import { navigate, useDebounced, useResource } from "../lib/hooks.js";
 
 const LIMIT = 20;
@@ -66,16 +66,16 @@ export default function Students({ query }) {
       <PageHeader
         eyebrow="Records"
         title="Students"
-        description="Synthetic student records with each student's latest assessment and open interventions."
+        description="Each student's latest risk indicator, assigned advisors and open interventions."
         actions={<Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>}
       />
 
       <Card padded={false}>
         <div className="toolbar">
-          <input className="search" type="search" placeholder="Search by code or name…" aria-label="Search students"
+          <input className="search" type="search" placeholder="Search by name or student ID…" aria-label="Search students"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
-          <select aria-label="Latest risk band" value={filters.risk_level} onChange={(e) => update({ risk_level: e.target.value })}>
-            <option value="">All risk bands</option>
+          <select aria-label="Latest risk level" value={filters.risk_level} onChange={(e) => update({ risk_level: e.target.value })}>
+            <option value="">All risk levels</option>
             <option value="High">High priority</option>
             <option value="Medium">Elevated</option>
             <option value="Low">Standard</option>
@@ -85,10 +85,10 @@ export default function Students({ query }) {
             <option value="">All years</option>
             {SEMESTERS.map((s) => <option key={s}>{s}</option>)}
           </select>
-          <input aria-label="Department (exact)" placeholder="Department" value={department}
+          <input aria-label="Department (exact name)" placeholder="Department" value={department}
             onChange={(e) => setDepartment(e.target.value)} maxLength={100} className="toolbar-narrow" />
           <select aria-label="Sort order" value={filters.sort} onChange={(e) => update({ sort: e.target.value })}>
-            <option value="code">Sort: student code</option>
+            <option value="code">Sort: student ID</option>
             <option value="risk">Sort: highest risk first</option>
           </select>
           {filtered && (
@@ -104,7 +104,7 @@ export default function Students({ query }) {
         ) : data.items.length === 0 ? (
           filtered ? <EmptyState title="No students match these filters" /> : (
             <EmptyState title="No students yet" action={<Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>}>
-              Create a synthetic student record to begin.
+              Add a student record to begin.
             </EmptyState>
           )
         ) : (
@@ -112,13 +112,13 @@ export default function Students({ query }) {
             <table className="table">
               <thead>
                 <tr>
-                  <th>Student</th>
-                  <th>Department</th>
-                  <th>Year</th>
+                  <th>Name</th>
+                  <th>Student ID</th>
+                  <th>Department · Year</th>
                   <th>Latest risk</th>
-                  <th className="num">Estimate</th>
-                  <th>Last assessed</th>
-                  <th className="num">Open actions</th>
+                  <th>Advisor</th>
+                  <th className="num">Open</th>
+                  <th className="col-optional">Last assessed</th>
                 </tr>
               </thead>
               <tbody>
@@ -126,14 +126,17 @@ export default function Students({ query }) {
                   <tr key={s.id} className="row-link" onClick={() => navigate(`/students/${s.id}`)}>
                     <td>
                       <a href={`#/students/${s.id}`} className="cell-primary" onClick={(e) => e.stopPropagation()}>{s.name}</a>
-                      <span className="cell-secondary mono">{s.student_code}</span>
                     </td>
-                    <td>{s.department}</td>
-                    <td>{s.semester}</td>
+                    <td className="mono">{s.student_code}</td>
+                    <td>
+                      {s.department}
+                      <span className="cell-secondary">{s.semester}</span>
+                    </td>
                     <td><RiskBadge level={s.latest_assessment?.risk_level} /></td>
-                    <td className="num">{formatProbability(s.latest_assessment?.risk_probability)}</td>
-                    <td>{s.latest_assessment ? formatDate(s.latest_assessment.assessment_date) : "—"}</td>
+                    <td>{s.open_intervention_advisors.length ? s.open_intervention_advisors.join(", ")
+                      : <span className="muted">—</span>}</td>
                     <td className="num">{s.open_interventions || "—"}</td>
+                    <td className="col-optional">{s.latest_assessment ? formatDate(s.latest_assessment.assessment_date) : "—"}</td>
                   </tr>
                 ))}
               </tbody>

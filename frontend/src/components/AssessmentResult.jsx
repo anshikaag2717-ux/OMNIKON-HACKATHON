@@ -1,11 +1,10 @@
 import { RiskMeter } from "./charts.jsx";
-import { Alert, Button, KeyValue, RiskBadge } from "./ui.jsx";
+import { Alert, Button, KeyValue, Link, RiskBadge } from "./ui.jsx";
 import { formatDateTime, formatPercentile, formatProbability } from "../lib/format.js";
 
 export const DECISION_SUPPORT_NOTE =
-  "This is a decision-support signal from a model trained on a public benchmark dataset of unverified " +
-  "provenance. It is not validated for real institutions, does not predict what an individual student " +
-  "will do, and is not a dropout probability you can rely on. The advisor decides what, if anything, to do.";
+  "Assessment results help advisors identify students who may benefit from additional support. " +
+  "Review each student's circumstances before deciding on any intervention.";
 
 /**
  * Display one assessment. Accepts either a creation response (risk_factors /
@@ -34,9 +33,9 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
       </div>
       <RiskMeter probability={assessment.risk_probability} level={assessment.risk_level} cutoffs={(bands || []).filter((b) => b.min_score > 0)} />
       <p className="muted small">
-        The estimate is the model's score on its training data; the percentile ranks it against reference
-        students (it is not a probability). The band reflects advisor capacity (top 10% High, next 20% Elevated),
-        not a predicted outcome.
+        The percentile compares this result with the model's reference students. Bands reflect advising capacity:
+        roughly the top 10% of scores are High priority and the next 20% Elevated.{" "}
+        <Link to="/about">About the risk model</Link>
       </p>
 
       {assessment.input_warnings?.length > 0 && (
@@ -52,7 +51,7 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
         <FactorList title="Factors associated with higher risk" factors={increasing} kind="up" />
         <FactorList title="Factors associated with lower risk" factors={reducing} kind="down" />
       </div>
-      <p className="muted small">Factors are statistical associations in the training data, not causes.</p>
+      <p className="muted small">Factors show patterns in the model's training data, not causes.</p>
 
       {assessment.recommendations?.length > 0 && (
         <div className="recommendations">
@@ -72,7 +71,7 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
           </ul>
         </div>
       )}
-      <Alert kind="info" title="Decision support only">{DECISION_SUPPORT_NOTE}</Alert>
+      <p className="page-note">{DECISION_SUPPORT_NOTE}</p>
     </div>
   );
 }

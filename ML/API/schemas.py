@@ -529,6 +529,8 @@ class StudentListItem(StudentRead):
     latest_assessment: Optional[LatestAssessment] = Field(
         description="Newest assessment, or null if the student has never been assessed.")
     open_interventions: int = Field(description="Interventions with status planned or in_progress.")
+    open_intervention_advisors: list[str] = Field(
+        description="Distinct assigned_to values of the open interventions, sorted; empty if none are assigned.")
 
 
 class StudentList(BaseModel):

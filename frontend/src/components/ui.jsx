@@ -40,6 +40,7 @@ export function PageHeader({ eyebrow, title, description, actions }) {
 
 const RISK_ICONS = { High: "▲", Medium: "◆", Low: "●" };
 const RISK_LABELS = { High: "High priority", Medium: "Elevated", Low: "Standard" };
+const RISK_SHORT = { High: "High", Medium: "Elevated", Low: "Standard" };
 
 /** A risk band always shows an icon and text: never colour alone. */
 export function RiskBadge({ level, long = false }) {
@@ -47,7 +48,7 @@ export function RiskBadge({ level, long = false }) {
   return (
     <span className={`badge risk-${level.toLowerCase()}`}>
       <span aria-hidden="true" className="badge-icon">{RISK_ICONS[level]}</span>
-      {long ? `${level} · ${RISK_LABELS[level]}` : level}
+      {long ? RISK_LABELS[level] : RISK_SHORT[level]}
     </span>
   );
 }

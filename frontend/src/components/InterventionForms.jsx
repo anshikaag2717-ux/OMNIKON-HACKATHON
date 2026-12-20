@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { api, NEXT_STATUSES, PRIORITIES, STATUS_LABELS } from "../api/endpoints.js";
 import { formatDateTime, humanize } from "../lib/format.js";
+import { useAdvisorNames } from "../lib/advisors.js";
 import { useResource } from "../lib/hooks.js";
 import { Alert, Button, Field, KeyValue, Link, Modal, PriorityBadge, Spinner, StatusBadge, ErrorState } from "./ui.jsx";
 
@@ -34,6 +35,7 @@ function AssessmentSelect({ studentId, value, onChange, error }) {
 
 /** Text fields shared by create and edit. */
 function DetailFields({ values, set, errors, studentId, closed }) {
+  const advisors = useAdvisorNames();
   return (
     <>
       <div className="form-row">
@@ -55,8 +57,12 @@ function DetailFields({ values, set, errors, studentId, closed }) {
           maxLength={2000} disabled={closed} />
       </Field>
       <div className="form-row">
-        <Field label="Assigned advisor" name="assigned_to" error={errors.assigned_to} hint="A synthetic advisor code, e.g. ADVISOR-01">
-          <input id="assigned_to" value={values.assigned_to} onChange={set("assigned_to")} maxLength={200} disabled={closed} />
+        <Field label="Assigned advisor" name="assigned_to" error={errors.assigned_to} hint="Choose an advisor or type a name.">
+          <input id="assigned_to" list="advisor-names" value={values.assigned_to} onChange={set("assigned_to")}
+            maxLength={200} disabled={closed} autoComplete="off" />
+          <datalist id="advisor-names">
+            {(advisors.data || []).map((name) => <option key={name} value={name} />)}
+          </datalist>
         </Field>
         <Field label="Due date" name="due_date" error={errors.due_date}>
           <input id="due_date" type="date" min="1900-01-01" max="2100-12-31" value={values.due_date}
@@ -123,7 +129,7 @@ export function InterventionCreateForm({ studentId, studentCode, preset = {}, on
         </Button>
       </>}>
       <form id="intervention-form" onSubmit={submit} className="form-grid" noValidate>
-        <Alert kind="warning">Synthetic data only: do not record real student information in descriptions or notes.</Alert>
+        <p className="muted small">Sample workspace: keep descriptions and notes fictional.</p>
         {formError && <Alert kind="error">{formError}</Alert>}
         <DetailFields values={values} set={set} errors={errors} studentId={studentId} closed={false} />
         <div className="form-row">
