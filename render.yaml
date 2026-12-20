@@ -1,0 +1,30 @@
+# Render Blueprint for the Student Root API (FastAPI). Demo/synthetic data only:
+# the API has no authentication.
+#
+# The database is external (e.g. Neon). DATABASE_URL and STUDENT_ROOT_CORS_ORIGINS are
+# entered in the Render dashboard when the Blueprint is created (sync: false), never committed.
+services:
+  - type: web
+    name: student-root-api
+    runtime: python
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: pip install -r ML/requirements.txt
+    # Migrations run before the server starts. "upgrade head" only applies new
+    # migrations; it never drops existing data. One worker fits the free plan's memory.
+    startCommand: >-
+      alembic -c ML/alembic.ini upgrade head &&
+      uvicorn ML.API.main:app --host 0.0.0.0 --port $PORT --workers 1
+      --no-access-log --proxy-headers --forwarded-allow-ips '*'
+    healthCheckPath: /
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.14.3          # must match the version the saved model was built with
+      - key: STUDENT_ROOT_LOG_LEVEL
+        value: INFO
+      - key: DATABASE_URL      # Neon connection string, e.g. postgresql://...?sslmode=require
+        sync: false
+      - key: STUDENT_ROOT_CORS_ORIGINS   # the Vercel production URL, e.g. https://student-root.vercel.app
+        sync: false

@@ -1,9 +1,22 @@
-pandas
-numpy
-scikit-learn
-xgboost
-matplotlib
-seaborn
-shap
-joblib
-jupyter
+# Runtime dependencies for the prediction API (ML/API) and the training script (ML/train.py).
+# Versions are pinned to the environment the saved model was built and verified with
+# (Python 3.14). scikit-learn MUST match the version that saved models/dropout_model.joblib,
+# otherwise loading the model may fail or behave differently.
+#
+# Notebooks, plotting, model comparison and tests: install requirements-dev.txt instead.
+
+scikit-learn==1.9.0
+pandas==3.0.5
+numpy==2.5.2
+joblib==1.5.3
+
+fastapi==0.141.1
+uvicorn==0.52.4
+pydantic==2.13.4
+
+# Database (M3): PostgreSQL via SQLAlchemy 2.0 + psycopg 3, migrations with Alembic,
+# DATABASE_URL optionally read from ML/.env
+sqlalchemy==2.0.59
+alembic==1.20.1
+psycopg[binary]==3.3.10
+python-dotenv==1.2.4

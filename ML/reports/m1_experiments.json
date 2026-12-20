@@ -1,0 +1,1178 @@
+{
+  "generated_at_utc": "2026-12-15T11:24:50+00:00",
+  "split": {
+    "test_student_ids_sha256": "b5d1cee69f59abc732f211b94c0e58ac2f40b79cdc9c80d64e8cc4aa060d2917",
+    "train_rows": 8000,
+    "test_rows": 2000
+  },
+  "methodology": "-----------\n* Every *decision* is based on the training split only: 5-fold stratified\n  cross-validation (\"out-of-fold\", OOF) scores. Calibration uses nested\n  cross-validation, so a calibrator is never fitted and evaluated on the\n  same students.\n* The held-out test split is reported alongside, as confirmation only.\n* Precision / recall / F1 are compared at a fixed review capacity (top 30%\n  of students by score), so models with different probability scales are\n  compared fairly.",
+  "gender_removal": {
+    "description": "Original v1 configuration (class-balanced, all GPA columns) with and without Gender; nothing else changed.",
+    "with_gender": {
+      "numeric": [
+        "Age",
+        "Family_Income",
+        "Study_Hours_per_Day",
+        "Attendance_Rate",
+        "Assignment_Delay_Days",
+        "Travel_Time_Minutes",
+        "Stress_Index",
+        "GPA",
+        "Semester_GPA",
+        "CGPA"
+      ],
+      "categorical": [
+        "Gender",
+        "Internet_Access",
+        "Part_Time_Job",
+        "Scholarship",
+        "Semester",
+        "Department",
+        "Parental_Education"
+      ],
+      "class_weight": "balanced",
+      "validation_oof": {
+        "roc_auc": 0.821024,
+        "pr_auc": 0.596461,
+        "brier_score": 0.173336,
+        "log_loss": 0.520048,
+        "ece_10_bins": 0.18146,
+        "at_top_30pct": {
+          "share_flagged": 0.3,
+          "precision": 0.517917,
+          "recall": 0.660117,
+          "f1": 0.580434
+        }
+      },
+      "test": {
+        "roc_auc": 0.820355,
+        "pr_auc": 0.587813,
+        "brier_score": 0.174258,
+        "log_loss": 0.522613,
+        "ece_10_bins": 0.182971,
+        "at_top_30pct": {
+          "share_flagged": 0.3,
+          "precision": 0.523333,
+          "recall": 0.666667,
+          "f1": 0.586368
+        }
+      }
+    },
+    "without_gender": {
+      "numeric": [
+        "Age",
+        "Family_Income",
+        "Study_Hours_per_Day",
+        "Attendance_Rate",
+        "Assignment_Delay_Days",
+        "Travel_Time_Minutes",
+        "Stress_Index",
+        "GPA",
+        "Semester_GPA",
+        "CGPA"
+      ],
+      "categorical": [
+        "Internet_Access",
+        "Part_Time_Job",
+        "Scholarship",
+        "Semester",
+        "Department",
+        "Parental_Education"
+      ],
+      "class_weight": "balanced",
+      "validation_oof": {
+        "roc_auc": 0.821081,
+        "pr_auc": 0.59632,
+        "brier_score": 0.173299,
+        "log_loss": 0.519979,
+        "ece_10_bins": 0.181452,
+        "at_top_30pct": {
+          "share_flagged": 0.3,
+          "precision": 0.518333,
+          "recall": 0.660648,
+          "f1": 0.580901
+        }
+      },
+      "test": {
+        "roc_auc": 0.82029,
+        "pr_auc": 0.588273,
+        "brier_score": 0.174307,
+        "log_loss": 0.52267,
+        "ece_10_bins": 0.183023,
+        "at_top_30pct": {
+          "share_flagged": 0.3,
+          "precision": 0.521667,
+          "recall": 0.664544,
+          "f1": 0.5845
+        }
+      }
+    },
+    "roc_auc_difference_without_minus_with": {
+      "validation_oof": 5.7e-05,
+      "test": -6.5e-05
+    }
+  },
+  "gpa_feature_configurations": {
+    "description": "All configurations use unweighted Logistic Regression (the V2 setting) and the same split. A-D use the academic columns only; E adds every non-academic input except Gender.",
+    "results": {
+      "A_gpa_only": {
+        "numeric": [
+          "GPA"
+        ],
+        "categorical": [],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.806204,
+          "pr_auc": 0.565062,
+          "brier_score": 0.138072,
+          "log_loss": 0.430379,
+          "ece_10_bins": 0.005939,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.504583,
+            "recall": 0.643123,
+            "f1": 0.565491
+          }
+        },
+        "test": {
+          "roc_auc": 0.801763,
+          "pr_auc": 0.556527,
+          "brier_score": 0.140189,
+          "log_loss": 0.434565,
+          "ece_10_bins": 0.014943,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.505,
+            "recall": 0.643312,
+            "f1": 0.565826
+          }
+        },
+        "coefficients": {
+          "GPA": -1.3142
+        }
+      },
+      "B_gpa_semester_gpa": {
+        "numeric": [
+          "GPA",
+          "Semester_GPA"
+        ],
+        "categorical": [],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.806192,
+          "pr_auc": 0.565487,
+          "brier_score": 0.138085,
+          "log_loss": 0.430421,
+          "ece_10_bins": 0.005303,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.504583,
+            "recall": 0.643123,
+            "f1": 0.565491
+          }
+        },
+        "test": {
+          "roc_auc": 0.801617,
+          "pr_auc": 0.554185,
+          "brier_score": 0.140207,
+          "log_loss": 0.434598,
+          "ece_10_bins": 0.013711,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.505,
+            "recall": 0.643312,
+            "f1": 0.565826
+          }
+        },
+        "coefficients": {
+          "GPA": -1.2891,
+          "Semester_GPA": -0.0255
+        }
+      },
+      "C_gpa_cgpa": {
+        "numeric": [
+          "GPA",
+          "CGPA"
+        ],
+        "categorical": [],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.806216,
+          "pr_auc": 0.564924,
+          "brier_score": 0.13808,
+          "log_loss": 0.430406,
+          "ece_10_bins": 0.005337,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.505,
+            "recall": 0.643654,
+            "f1": 0.565958
+          }
+        },
+        "test": {
+          "roc_auc": 0.801615,
+          "pr_auc": 0.555305,
+          "brier_score": 0.140205,
+          "log_loss": 0.434599,
+          "ece_10_bins": 0.014525,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.505,
+            "recall": 0.643312,
+            "f1": 0.565826
+          }
+        },
+        "coefficients": {
+          "GPA": -1.2955,
+          "CGPA": -0.0189
+        }
+      },
+      "D_gpa_semester_gpa_cgpa": {
+        "numeric": [
+          "GPA",
+          "Semester_GPA",
+          "CGPA"
+        ],
+        "categorical": [],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.806126,
+          "pr_auc": 0.564678,
+          "brier_score": 0.138106,
+          "log_loss": 0.430464,
+          "ece_10_bins": 0.004694,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.504167,
+            "recall": 0.642592,
+            "f1": 0.565025
+          }
+        },
+        "test": {
+          "roc_auc": 0.801574,
+          "pr_auc": 0.554595,
+          "brier_score": 0.140204,
+          "log_loss": 0.434591,
+          "ece_10_bins": 0.014022,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.505,
+            "recall": 0.643312,
+            "f1": 0.565826
+          }
+        },
+        "coefficients": {
+          "GPA": -1.2919,
+          "Semester_GPA": -0.0295,
+          "CGPA": 0.0065
+        }
+      },
+      "E_full_without_redundant_gpa": {
+        "numeric": [
+          "Age",
+          "Family_Income",
+          "Study_Hours_per_Day",
+          "Attendance_Rate",
+          "Assignment_Delay_Days",
+          "Travel_Time_Minutes",
+          "Stress_Index",
+          "GPA"
+        ],
+        "categorical": [
+          "Internet_Access",
+          "Part_Time_Job",
+          "Scholarship",
+          "Semester",
+          "Department",
+          "Parental_Education"
+        ],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.821074,
+          "pr_auc": 0.595925,
+          "brier_score": 0.133562,
+          "log_loss": 0.417528,
+          "ece_10_bins": 0.008566,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.515833,
+            "recall": 0.657461,
+            "f1": 0.578099
+          }
+        },
+        "test": {
+          "roc_auc": 0.820456,
+          "pr_auc": 0.590427,
+          "brier_score": 0.133566,
+          "log_loss": 0.418865,
+          "ece_10_bins": 0.017648,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.521667,
+            "recall": 0.664544,
+            "f1": 0.5845
+          }
+        },
+        "coefficients": {
+          "Age": 0.0314,
+          "Family_Income": -0.0501,
+          "Study_Hours_per_Day": -0.0266,
+          "Attendance_Rate": -0.2625,
+          "Assignment_Delay_Days": 0.2222,
+          "Travel_Time_Minutes": 0.1237,
+          "Stress_Index": 0.3042,
+          "GPA": -1.1949,
+          "Internet_Access_No": -0.0743,
+          "Internet_Access_Yes": -0.39,
+          "Part_Time_Job_No": -0.3298,
+          "Part_Time_Job_Yes": -0.1345,
+          "Scholarship_No": -0.2162,
+          "Scholarship_Yes": -0.2481,
+          "Semester_Year 1": -0.233,
+          "Semester_Year 2": -0.058,
+          "Semester_Year 3": -0.0719,
+          "Semester_Year 4": -0.1014,
+          "Department_Arts": -0.0379,
+          "Department_Business": -0.058,
+          "Department_CS": -0.1382,
+          "Department_Engineering": -0.0962,
+          "Department_Science": -0.1341,
+          "Parental_Education_Bachelor": -0.1132,
+          "Parental_Education_High School": -0.0743,
+          "Parental_Education_Master": -0.2522,
+          "Parental_Education_PhD": -0.0245
+        }
+      },
+      "E_variant_full_with_all_three_gpa": {
+        "numeric": [
+          "Age",
+          "Family_Income",
+          "Study_Hours_per_Day",
+          "Attendance_Rate",
+          "Assignment_Delay_Days",
+          "Travel_Time_Minutes",
+          "Stress_Index",
+          "GPA",
+          "Semester_GPA",
+          "CGPA"
+        ],
+        "categorical": [
+          "Internet_Access",
+          "Part_Time_Job",
+          "Scholarship",
+          "Semester",
+          "Department",
+          "Parental_Education"
+        ],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.820954,
+          "pr_auc": 0.595493,
+          "brier_score": 0.133617,
+          "log_loss": 0.417665,
+          "ece_10_bins": 0.008819,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.517083,
+            "recall": 0.659055,
+            "f1": 0.5795
+          }
+        },
+        "test": {
+          "roc_auc": 0.820465,
+          "pr_auc": 0.589106,
+          "brier_score": 0.133607,
+          "log_loss": 0.418945,
+          "ece_10_bins": 0.017719,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.521667,
+            "recall": 0.664544,
+            "f1": 0.5845
+          }
+        },
+        "coefficients": {
+          "Age": 0.0318,
+          "Family_Income": -0.0499,
+          "Study_Hours_per_Day": -0.0268,
+          "Attendance_Rate": -0.2621,
+          "Assignment_Delay_Days": 0.2226,
+          "Travel_Time_Minutes": 0.1236,
+          "Stress_Index": 0.304,
+          "GPA": -1.1388,
+          "Semester_GPA": -0.0495,
+          "CGPA": -0.0085,
+          "Internet_Access_No": -0.0734,
+          "Internet_Access_Yes": -0.3879,
+          "Part_Time_Job_No": -0.3281,
+          "Part_Time_Job_Yes": -0.1331,
+          "Scholarship_No": -0.2151,
+          "Scholarship_Yes": -0.2462,
+          "Semester_Year 1": -0.2308,
+          "Semester_Year 2": -0.0584,
+          "Semester_Year 3": -0.0709,
+          "Semester_Year 4": -0.1012,
+          "Department_Arts": -0.0369,
+          "Department_Business": -0.0568,
+          "Department_CS": -0.1385,
+          "Department_Engineering": -0.0955,
+          "Department_Science": -0.1335,
+          "Parental_Education_Bachelor": -0.1134,
+          "Parental_Education_High School": -0.0734,
+          "Parental_Education_Master": -0.2509,
+          "Parental_Education_PhD": -0.0236
+        }
+      },
+      "E_variant_full_with_cgpa_instead_of_gpa": {
+        "numeric": [
+          "Age",
+          "Family_Income",
+          "Study_Hours_per_Day",
+          "Attendance_Rate",
+          "Assignment_Delay_Days",
+          "Travel_Time_Minutes",
+          "Stress_Index",
+          "CGPA"
+        ],
+        "categorical": [
+          "Internet_Access",
+          "Part_Time_Job",
+          "Scholarship",
+          "Semester",
+          "Department",
+          "Parental_Education"
+        ],
+        "class_weight": null,
+        "validation_oof": {
+          "roc_auc": 0.813769,
+          "pr_auc": 0.584076,
+          "brier_score": 0.135869,
+          "log_loss": 0.424042,
+          "ece_10_bins": 0.005382,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.514167,
+            "recall": 0.655337,
+            "f1": 0.576232
+          }
+        },
+        "test": {
+          "roc_auc": 0.814037,
+          "pr_auc": 0.564624,
+          "brier_score": 0.136734,
+          "log_loss": 0.426631,
+          "ece_10_bins": 0.020573,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.518333,
+            "recall": 0.660297,
+            "f1": 0.580766
+          }
+        },
+        "coefficients": {
+          "Age": 0.0353,
+          "Family_Income": -0.0441,
+          "Study_Hours_per_Day": -0.0428,
+          "Attendance_Rate": -0.2814,
+          "Assignment_Delay_Days": 0.2261,
+          "Travel_Time_Minutes": 0.122,
+          "Stress_Index": 0.3417,
+          "CGPA": -1.1079,
+          "Internet_Access_No": -0.0748,
+          "Internet_Access_Yes": -0.3818,
+          "Part_Time_Job_No": -0.3229,
+          "Part_Time_Job_Yes": -0.1337,
+          "Scholarship_No": -0.2157,
+          "Scholarship_Yes": -0.2408,
+          "Semester_Year 1": -0.2413,
+          "Semester_Year 2": -0.0556,
+          "Semester_Year 3": -0.054,
+          "Semester_Year 4": -0.1057,
+          "Department_Arts": -0.0429,
+          "Department_Business": -0.0518,
+          "Department_CS": -0.1378,
+          "Department_Engineering": -0.0865,
+          "Department_Science": -0.1376,
+          "Parental_Education_Bachelor": -0.12,
+          "Parental_Education_High School": -0.0575,
+          "Parental_Education_Master": -0.2494,
+          "Parental_Education_PhD": -0.0297
+        }
+      }
+    }
+  },
+  "gpa_above_2_subgroup": {
+    "description": "Students with GPA > 2.0 only. Compares ranking by GPA alone with the full V2 model. Recall is measured if advisors review the top 20% of this subgroup.",
+    "validation_oof": {
+      "students": 4883,
+      "dropouts": 488,
+      "dropout_rate": 0.099939,
+      "gpa_only": {
+        "roc_auc": 0.697759,
+        "recall_at_top_20pct": 0.395492
+      },
+      "full_model_v2": {
+        "roc_auc": 0.731646,
+        "recall_at_top_20pct": 0.461066
+      },
+      "paired_bootstrap_95ci": {
+        "samples": 1000,
+        "roc_auc_difference_full_minus_gpa": [
+          0.019259,
+          0.049179
+        ],
+        "recall_difference_full_minus_gpa": [
+          0.02231,
+          0.104172
+        ]
+      }
+    },
+    "test": {
+      "students": 1222,
+      "dropouts": 122,
+      "dropout_rate": 0.099836,
+      "gpa_only": {
+        "roc_auc": 0.685857,
+        "recall_at_top_20pct": 0.368852
+      },
+      "full_model_v2": {
+        "roc_auc": 0.718308,
+        "recall_at_top_20pct": 0.434426
+      }
+    }
+  },
+  "calibration": {
+    "description": "Features as V2. Outer 5-fold CV on the training split; calibrated models fit their calibrator with an inner 5-fold CV inside each outer training fold, so no calibrator is evaluated on students it was fitted on. Test split: confirmation only.",
+    "actual_dropout_rate_train": 0.235375,
+    "results": {
+      "balanced_uncalibrated": {
+        "validation_nested_cv": {
+          "roc_auc": 0.821153,
+          "pr_auc": 0.596531,
+          "brier_score": 0.173281,
+          "log_loss": 0.519923,
+          "ece_10_bins": 0.181474,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.517917,
+            "recall": 0.660117,
+            "f1": 0.580434
+          },
+          "mean_predicted": 0.416848,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 1049,
+              "mean_predicted_probability": 0.065573,
+              "observed_dropout_rate": 0.022879
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 1243,
+              "mean_predicted_probability": 0.147023,
+              "observed_dropout_rate": 0.049879
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 990,
+              "mean_predicted_probability": 0.247653,
+              "observed_dropout_rate": 0.10303
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 875,
+              "mean_predicted_probability": 0.350111,
+              "observed_dropout_rate": 0.129143
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 825,
+              "mean_predicted_probability": 0.447369,
+              "observed_dropout_rate": 0.197576
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 763,
+              "mean_predicted_probability": 0.54889,
+              "observed_dropout_rate": 0.288336
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 644,
+              "mean_predicted_probability": 0.648584,
+              "observed_dropout_rate": 0.35559
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 696,
+              "mean_predicted_probability": 0.75134,
+              "observed_dropout_rate": 0.484195
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 596,
+              "mean_predicted_probability": 0.849917,
+              "observed_dropout_rate": 0.642617
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 319,
+              "mean_predicted_probability": 0.930014,
+              "observed_dropout_rate": 0.783699
+            }
+          ]
+        },
+        "test": {
+          "roc_auc": 0.820229,
+          "pr_auc": 0.588894,
+          "brier_score": 0.174323,
+          "log_loss": 0.522681,
+          "ece_10_bins": 0.183039,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.523333,
+            "recall": 0.666667,
+            "f1": 0.586368
+          },
+          "mean_predicted": 0.418539,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 260,
+              "mean_predicted_probability": 0.064039,
+              "observed_dropout_rate": 0.026923
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 295,
+              "mean_predicted_probability": 0.145666,
+              "observed_dropout_rate": 0.067797
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 260,
+              "mean_predicted_probability": 0.247765,
+              "observed_dropout_rate": 0.069231
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 227,
+              "mean_predicted_probability": 0.348254,
+              "observed_dropout_rate": 0.154185
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 205,
+              "mean_predicted_probability": 0.450937,
+              "observed_dropout_rate": 0.165854
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 169,
+              "mean_predicted_probability": 0.552543,
+              "observed_dropout_rate": 0.284024
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 183,
+              "mean_predicted_probability": 0.652555,
+              "observed_dropout_rate": 0.333333
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 174,
+              "mean_predicted_probability": 0.749425,
+              "observed_dropout_rate": 0.511494
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 158,
+              "mean_predicted_probability": 0.849005,
+              "observed_dropout_rate": 0.664557
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 69,
+              "mean_predicted_probability": 0.930459,
+              "observed_dropout_rate": 0.782609
+            }
+          ]
+        }
+      },
+      "balanced_sigmoid": {
+        "validation_nested_cv": {
+          "roc_auc": 0.821191,
+          "pr_auc": 0.596242,
+          "brier_score": 0.133541,
+          "log_loss": 0.417455,
+          "ece_10_bins": 0.007426,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.5175,
+            "recall": 0.659586,
+            "f1": 0.579967
+          },
+          "mean_predicted": 0.235362,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 2898,
+              "mean_predicted_probability": 0.049143,
+              "observed_dropout_rate": 0.047619
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 1652,
+              "mean_predicted_probability": 0.146692,
+              "observed_dropout_rate": 0.142857
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 1061,
+              "mean_predicted_probability": 0.246641,
+              "observed_dropout_rate": 0.256362
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 699,
+              "mean_predicted_probability": 0.345888,
+              "observed_dropout_rate": 0.336195
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 547,
+              "mean_predicted_probability": 0.450881,
+              "observed_dropout_rate": 0.457038
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 434,
+              "mean_predicted_probability": 0.54497,
+              "observed_dropout_rate": 0.546083
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 307,
+              "mean_predicted_probability": 0.646281,
+              "observed_dropout_rate": 0.697068
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 272,
+              "mean_predicted_probability": 0.746945,
+              "observed_dropout_rate": 0.705882
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 122,
+              "mean_predicted_probability": 0.841681,
+              "observed_dropout_rate": 0.836066
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 8,
+              "mean_predicted_probability": 0.909053,
+              "observed_dropout_rate": 0.875
+            }
+          ]
+        },
+        "test": {
+          "roc_auc": 0.820229,
+          "pr_auc": 0.588894,
+          "brier_score": 0.133653,
+          "log_loss": 0.419045,
+          "ece_10_bins": 0.018531,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.523333,
+            "recall": 0.666667,
+            "f1": 0.586368
+          },
+          "mean_predicted": 0.23582,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 722,
+              "mean_predicted_probability": 0.049127,
+              "observed_dropout_rate": 0.047091
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 411,
+              "mean_predicted_probability": 0.144868,
+              "observed_dropout_rate": 0.153285
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 251,
+              "mean_predicted_probability": 0.246308,
+              "observed_dropout_rate": 0.223108
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 192,
+              "mean_predicted_probability": 0.35148,
+              "observed_dropout_rate": 0.307292
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 146,
+              "mean_predicted_probability": 0.450958,
+              "observed_dropout_rate": 0.479452
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 104,
+              "mean_predicted_probability": 0.54867,
+              "observed_dropout_rate": 0.644231
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 89,
+              "mean_predicted_probability": 0.649496,
+              "observed_dropout_rate": 0.651685
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 58,
+              "mean_predicted_probability": 0.750921,
+              "observed_dropout_rate": 0.724138
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 22,
+              "mean_predicted_probability": 0.842832,
+              "observed_dropout_rate": 0.863636
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 5,
+              "mean_predicted_probability": 0.904005,
+              "observed_dropout_rate": 0.6
+            }
+          ]
+        }
+      },
+      "balanced_isotonic": {
+        "validation_nested_cv": {
+          "roc_auc": 0.81893,
+          "pr_auc": 0.589049,
+          "brier_score": 0.133882,
+          "log_loss": 0.435145,
+          "ece_10_bins": 0.005201,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.520833,
+            "recall": 0.663834,
+            "f1": 0.583703
+          },
+          "mean_predicted": 0.23513,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 2625,
+              "mean_predicted_probability": 0.041167,
+              "observed_dropout_rate": 0.043429
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 1913,
+              "mean_predicted_probability": 0.134222,
+              "observed_dropout_rate": 0.139049
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 1124,
+              "mean_predicted_probability": 0.253315,
+              "observed_dropout_rate": 0.247331
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 554,
+              "mean_predicted_probability": 0.336002,
+              "observed_dropout_rate": 0.32852
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 684,
+              "mean_predicted_probability": 0.457368,
+              "observed_dropout_rate": 0.453216
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 332,
+              "mean_predicted_probability": 0.537449,
+              "observed_dropout_rate": 0.557229
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 425,
+              "mean_predicted_probability": 0.671175,
+              "observed_dropout_rate": 0.670588
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 202,
+              "mean_predicted_probability": 0.728335,
+              "observed_dropout_rate": 0.712871
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 121,
+              "mean_predicted_probability": 0.842595,
+              "observed_dropout_rate": 0.842975
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 20,
+              "mean_predicted_probability": 0.986779,
+              "observed_dropout_rate": 0.85
+            }
+          ]
+        },
+        "test": {
+          "roc_auc": 0.819337,
+          "pr_auc": 0.573442,
+          "brier_score": 0.133749,
+          "log_loss": 0.42008,
+          "ece_10_bins": 0.017469,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.52,
+            "recall": 0.66242,
+            "f1": 0.582633
+          },
+          "mean_predicted": 0.236682,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 706,
+              "mean_predicted_probability": 0.046738,
+              "observed_dropout_rate": 0.048159
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 370,
+              "mean_predicted_probability": 0.125481,
+              "observed_dropout_rate": 0.145946
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 226,
+              "mean_predicted_probability": 0.222017,
+              "observed_dropout_rate": 0.159292
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 201,
+              "mean_predicted_probability": 0.316288,
+              "observed_dropout_rate": 0.323383
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 249,
+              "mean_predicted_probability": 0.448523,
+              "observed_dropout_rate": 0.445783
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 61,
+              "mean_predicted_probability": 0.553353,
+              "observed_dropout_rate": 0.622951
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 117,
+              "mean_predicted_probability": 0.681298,
+              "observed_dropout_rate": 0.666667
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 47,
+              "mean_predicted_probability": 0.743831,
+              "observed_dropout_rate": 0.787234
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 16,
+              "mean_predicted_probability": 0.844901,
+              "observed_dropout_rate": 0.8125
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 7,
+              "mean_predicted_probability": 0.9375,
+              "observed_dropout_rate": 0.714286
+            }
+          ]
+        }
+      },
+      "unweighted_uncalibrated": {
+        "validation_nested_cv": {
+          "roc_auc": 0.821074,
+          "pr_auc": 0.595925,
+          "brier_score": 0.133562,
+          "log_loss": 0.417528,
+          "ece_10_bins": 0.008566,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.515833,
+            "recall": 0.657461,
+            "f1": 0.578099
+          },
+          "mean_predicted": 0.235467,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 2947,
+              "mean_predicted_probability": 0.047932,
+              "observed_dropout_rate": 0.048524
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 1622,
+              "mean_predicted_probability": 0.146371,
+              "observed_dropout_rate": 0.146732
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 1044,
+              "mean_predicted_probability": 0.246549,
+              "observed_dropout_rate": 0.257663
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 668,
+              "mean_predicted_probability": 0.345511,
+              "observed_dropout_rate": 0.332335
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 553,
+              "mean_predicted_probability": 0.449514,
+              "observed_dropout_rate": 0.455696
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 426,
+              "mean_predicted_probability": 0.545101,
+              "observed_dropout_rate": 0.521127
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 311,
+              "mean_predicted_probability": 0.645067,
+              "observed_dropout_rate": 0.697749
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 277,
+              "mean_predicted_probability": 0.746722,
+              "observed_dropout_rate": 0.711191
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 139,
+              "mean_predicted_probability": 0.840129,
+              "observed_dropout_rate": 0.798561
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 13,
+              "mean_predicted_probability": 0.910774,
+              "observed_dropout_rate": 0.923077
+            }
+          ]
+        },
+        "test": {
+          "roc_auc": 0.820456,
+          "pr_auc": 0.590427,
+          "brier_score": 0.133566,
+          "log_loss": 0.418865,
+          "ece_10_bins": 0.017648,
+          "at_top_30pct": {
+            "share_flagged": 0.3,
+            "precision": 0.521667,
+            "recall": 0.664544,
+            "f1": 0.5845
+          },
+          "mean_predicted": 0.235704,
+          "reliability_table": [
+            {
+              "bin": "0.0-0.1",
+              "students": 734,
+              "mean_predicted_probability": 0.048619,
+              "observed_dropout_rate": 0.047684
+            },
+            {
+              "bin": "0.1-0.2",
+              "students": 405,
+              "mean_predicted_probability": 0.145274,
+              "observed_dropout_rate": 0.155556
+            },
+            {
+              "bin": "0.2-0.3",
+              "students": 245,
+              "mean_predicted_probability": 0.246478,
+              "observed_dropout_rate": 0.220408
+            },
+            {
+              "bin": "0.3-0.4",
+              "students": 179,
+              "mean_predicted_probability": 0.348105,
+              "observed_dropout_rate": 0.312849
+            },
+            {
+              "bin": "0.4-0.5",
+              "students": 158,
+              "mean_predicted_probability": 0.447657,
+              "observed_dropout_rate": 0.468354
+            },
+            {
+              "bin": "0.5-0.6",
+              "students": 101,
+              "mean_predicted_probability": 0.551153,
+              "observed_dropout_rate": 0.613861
+            },
+            {
+              "bin": "0.6-0.7",
+              "students": 88,
+              "mean_predicted_probability": 0.649501,
+              "observed_dropout_rate": 0.681818
+            },
+            {
+              "bin": "0.7-0.8",
+              "students": 60,
+              "mean_predicted_probability": 0.750583,
+              "observed_dropout_rate": 0.7
+            },
+            {
+              "bin": "0.8-0.9",
+              "students": 24,
+              "mean_predicted_probability": 0.840329,
+              "observed_dropout_rate": 0.875
+            },
+            {
+              "bin": "0.9-1.0",
+              "students": 6,
+              "mean_predicted_probability": 0.905559,
+              "observed_dropout_rate": 0.666667
+            }
+          ]
+        }
+      }
+    },
+    "lowest_validation_brier": "balanced_sigmoid",
+    "selection_rule": "Prefer 'unweighted_uncalibrated' (single model, coefficients directly explain the score) unless an alternative improves validation Brier by more than 0.001 or log loss by more than 0.005.",
+    "validation_gain_of_best_over_simple": {
+      "brier_score": 2.1e-05,
+      "log_loss": 7.3e-05
+    },
+    "selected": "unweighted_uncalibrated"
+  },
+  "figures": [
+    "reports/figures/calibration_test.png",
+    "reports/figures/calibration_validation.png",
+    "reports/figures/score_distribution.png"
+  ]
+}

@@ -1,3 +1,18 @@
+"""
+Manual check of explain_prediction().
+
+Run from the repository root with either:
+    python ML/src/test_explain_model.py
+    python -m ML.src.test_explain_model
+"""
+
+import sys
+from pathlib import Path
+
+SRC_PATH = Path(__file__).resolve().parent
+if str(SRC_PATH) not in sys.path:
+    sys.path.insert(0, str(SRC_PATH))
+
 from Explain_model import explain_prediction
 
 
@@ -9,17 +24,17 @@ student = {
     "Assignment_Delay_Days": 6,
     "Travel_Time_Minutes": 80,
     "Stress_Index": 8,
-    "GPA": 5.5,
-    "Semester_GPA": 5.8,
-    "CGPA": 6.0,
+    "GPA": 3.5,
+    "Semester_GPA": 3.8,
+    "CGPA": 4.0,
 
     "Gender": "Male",
     "Internet_Access": "No",
     "Part_Time_Job": "No",
     "Scholarship": "No",
-    "Semester": 4,
+    "Semester": "Year 4",
     "Department": "CS",
-    "Parental_Education": "Graduate"
+    "Parental_Education": "Master"
 }
 
 
@@ -33,8 +48,10 @@ print(result["risk_level"])
 
 print("\nFactors Increasing Risk:")
 for factor in result["risk_increasing_factors"]:
-    print(factor)
+    print(f"- [{factor['importance']}] {factor['detail']}")
 
 print("\nFactors Reducing Risk:")
 for factor in result["risk_reducing_factors"]:
-    print(factor)
+    print(f"- [{factor['importance']}] {factor['detail']}")
+
+print(f"\n{result['explanation_note']}")
