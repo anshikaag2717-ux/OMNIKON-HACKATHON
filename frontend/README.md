@@ -21,6 +21,8 @@ npm run preview  # serve dist/ on http://localhost:4173
 | `src/lib/hooks.js` | `useResource` (load, reload, abort stale requests), debounce, hash router, theme. |
 | `src/components/` | UI primitives (`ui.jsx`), dependency-free charts (`charts.jsx`), student and intervention forms, assessment result view. |
 | `src/pages/` | Dashboard, Students, StudentDetail, Assessments, Assess (new assessment), Interventions, Advisors, About (the risk model, linked from the sidebar footer). |
-| `src/index.css`, `src/styles/app.css` | Design tokens (light and dark) and component styles. |
+| `src/lib/icons.js`, `src/components/Icon.jsx` | The Lucide outline icons in use, with shared sizes and stroke width. |
+| `src/lib/labels.js` | Product wording for risk levels (Needs attention, Elevated risk, Standard). |
+| `src/index.css`, `src/styles/app.css` | Sage & Ivory design tokens (light and dark) and component styles. Headings use DM Sans and body text Inter, both self-hosted through `@fontsource-variable` so no request goes to a font server. The theme follows the OS preference on first visit and is then remembered. |
 
 Every number and record on screen comes from the API. Nothing is hard-coded: the fictional sample workspace comes only from `ML/scripts/seed_sample_workspace.py`, and advisor names and caseloads are derived from intervention records (`src/lib/advisors.js`).

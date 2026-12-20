@@ -1,5 +1,8 @@
 import { RiskMeter } from "./charts.jsx";
+import { Icon } from "./Icon.jsx";
 import { Alert, Button, KeyValue, Link, RiskBadge } from "./ui.jsx";
+import { Handshake, Info, TrendingDown, TrendingUp } from "../lib/icons.js";
+import { RISK_LABELS } from "../lib/labels.js";
 import { formatDateTime, formatPercentile, formatProbability } from "../lib/format.js";
 
 export const DECISION_SUPPORT_NOTE =
@@ -21,7 +24,7 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
     <div className="assessment">
       <div className="assessment-head">
         <div>
-          <RiskBadge level={assessment.risk_level} long />
+          <RiskBadge level={assessment.risk_level} />
           <p className="assessment-action">{assessment.suggested_action || band?.suggested_action}</p>
         </div>
         <KeyValue items={[
@@ -34,7 +37,7 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
       <RiskMeter probability={assessment.risk_probability} level={assessment.risk_level} cutoffs={(bands || []).filter((b) => b.min_score > 0)} />
       <p className="muted small">
         The percentile compares this result with the model's reference students. Bands reflect advising capacity:
-        roughly the top 10% of scores are High priority and the next 20% Elevated.{" "}
+        roughly the top 10% of scores are marked “{RISK_LABELS.High}” and the next 20% “{RISK_LABELS.Medium}”.{" "}
         <Link to="/about">About the risk model</Link>
       </p>
 
@@ -64,14 +67,14 @@ export function AssessmentResult({ assessment, bands, onCreateIntervention }) {
                   <p>{r.description}</p>
                 </div>
                 {onCreateIntervention && (
-                  <Button size="sm" onClick={() => onCreateIntervention(r)}>Plan intervention</Button>
+                  <Button size="sm" icon={Handshake} onClick={() => onCreateIntervention(r)}>Plan intervention</Button>
                 )}
               </li>
             ))}
           </ul>
         </div>
       )}
-      <p className="page-note">{DECISION_SUPPORT_NOTE}</p>
+      <p className="page-note"><Icon as={Info} size={17} />{DECISION_SUPPORT_NOTE}</p>
     </div>
   );
 }
@@ -84,9 +87,9 @@ function FactorList({ title, factors, kind }) {
         <ul>
           {factors.map((f) => (
             <li key={f.feature + f.direction}>
-              <span className={`factor-icon factor-${kind}`} aria-hidden="true">{kind === "up" ? "↑" : "↓"}</span>
+              <span className={`factor-icon factor-${kind}`}><Icon as={kind === "up" ? TrendingUp : TrendingDown} size={15} /></span>
               <div>
-                <strong>{f.factor}</strong> <span className="badge badge-muted">{f.importance}</span>
+                <strong>{f.factor}</strong><span className="strength">{f.importance} influence</span>
                 <p>{f.detail || f.direction}</p>
               </div>
             </li>

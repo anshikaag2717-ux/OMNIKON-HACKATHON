@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { api } from "./api/endpoints.js";
+import { Icon } from "./components/Icon.jsx";
+import { ClipboardCheck, Handshake, ICON, Info, LayoutDashboard, Menu, Moon, Sun, UserRoundCheck, Users } from "./lib/icons.js";
 import { Alert } from "./components/ui.jsx";
 import { matchPath, useRoute, useTheme } from "./lib/hooks.js";
 import About from "./pages/About.jsx";
@@ -12,12 +14,21 @@ import StudentDetail from "./pages/StudentDetail.jsx";
 import Students from "./pages/Students.jsx";
 
 const NAV = [
-  { to: "/", label: "Dashboard", icon: "▦", match: (p) => p === "/" },
-  { to: "/students", label: "Students", icon: "◉", match: (p) => p.startsWith("/students") },
-  { to: "/assessments", label: "Assessments", icon: "◎", match: (p) => p.startsWith("/assess") },
-  { to: "/interventions", label: "Interventions", icon: "✓", match: (p) => p.startsWith("/interventions") },
-  { to: "/advisors", label: "Advisors", icon: "◇", match: (p) => p.startsWith("/advisors") },
+  { to: "/", label: "Dashboard", icon: LayoutDashboard, match: (p) => p === "/" },
+  { to: "/students", label: "Students", icon: Users, match: (p) => p.startsWith("/students") },
+  { to: "/assessments", label: "Assessments", icon: ClipboardCheck, match: (p) => p.startsWith("/assess") },
+  { to: "/interventions", label: "Interventions", icon: Handshake, match: (p) => p.startsWith("/interventions") },
+  { to: "/advisors", label: "Advisors", icon: UserRoundCheck, match: (p) => p.startsWith("/advisors") },
 ];
+
+/** Section and sub-page names shown in the top bar. */
+function pageContext(path) {
+  if (path.startsWith("/about")) return ["Administration", "About the risk model"];
+  if (path === "/assess") return ["Assessments", "New assessment"];
+  if (/^\/students\/.+/.test(path)) return ["Students", "Student record"];
+  const item = NAV.find((n) => n.match(path));
+  return item ? [item.label, null] : ["Student Root", null];
+}
 
 function Page({ path, query }) {
   const student = matchPath("/students/:id", path);
@@ -63,6 +74,8 @@ export default function App() {
   const menuOpen = menuPath === path;
   const setMenuOpen = (open) => setMenuPath(open ? path : null);
   const health = useHealth();
+  const [section, sub] = pageContext(path);
+  const sectionLink = NAV.find((n) => n.label === section)?.to;
 
   useEffect(() => {
     window.scrollTo(0, 0);
@@ -73,17 +86,25 @@ export default function App() {
       <a href="#main" className="skip-link">Skip to content</a>
       <aside className={`sidebar ${menuOpen ? "sidebar-open" : ""}`}>
         <div className="brand">
-          <span className="brand-mark" aria-hidden="true">SR</span>
+          <span className="brand-mark" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9"
+              strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 21v-8" />
+              <path d="M12 13c0-4 3-7 7-7 0 4-3 7-7 7Z" />
+              <path d="M12 15c0-3.3-2.5-6-6-6 0 3.3 2.5 6 6 6Z" />
+            </svg>
+          </span>
           <div>
             <strong>Student Root</strong>
             <span>Student Success Platform</span>
           </div>
         </div>
         <nav aria-label="Main">
+          <p className="nav-label">Workspace</p>
           {NAV.map((item) => (
             <a key={item.to} href={`#${item.to}`} className={`nav-item ${item.match(path) ? "active" : ""}`}
               aria-current={item.match(path) ? "page" : undefined} onClick={() => setMenuOpen(false)}>
-              <span aria-hidden="true" className="nav-icon">{item.icon}</span>
+              <Icon as={item.icon} size={ICON.nav} />
               {item.label}
             </a>
           ))}
@@ -91,7 +112,7 @@ export default function App() {
         <div className="sidebar-footer">
           <a href="#/about" className={`nav-item nav-item-quiet ${path.startsWith("/about") ? "active" : ""}`}
             aria-current={path.startsWith("/about") ? "page" : undefined} onClick={() => setMenuOpen(false)}>
-            <span aria-hidden="true" className="nav-icon">ⓘ</span>
+            <Icon as={Info} size={ICON.nav} />
             About the risk model
           </a>
           <div className={`health health-${health.state}`} role="status">
@@ -101,16 +122,32 @@ export default function App() {
             {health.state === "degraded" && "Connected · assessments unavailable"}
             {health.state === "down" && "Offline"}
           </div>
-          <button type="button" className="theme-toggle" onClick={toggleTheme}>
-            {theme === "dark" ? "☀ Light theme" : "☾ Dark theme"}
-          </button>
+          <div className="theme-switch" role="group" aria-label="Theme">
+            <button type="button" aria-pressed={theme === "light"} onClick={() => theme !== "light" && toggleTheme()}>
+              <Icon as={Sun} size={ICON.inline} />Light
+            </button>
+            <button type="button" aria-pressed={theme === "dark"} onClick={() => theme !== "dark" && toggleTheme()}>
+              <Icon as={Moon} size={ICON.inline} />Dark
+            </button>
+          </div>
         </div>
       </aside>
 
       <div className="main">
         <header className="topbar">
-          <button type="button" className="menu-button" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen(!menuOpen)}>☰</button>
-          <span className="topbar-title">Student Root</span>
+          <button type="button" className="icon-button menu-button" aria-label="Open navigation" aria-expanded={menuOpen}
+            onClick={() => setMenuOpen(!menuOpen)}>
+            <Icon as={Menu} />
+          </button>
+          <div className="topbar-context">
+            {sub ? <>
+              {sectionLink
+                ? <a className="topbar-section" href={`#${sectionLink}`}>{section}</a>
+                : <span className="topbar-section">{section}</span>}
+              <span className="topbar-sep" aria-hidden="true">/</span>
+              <strong>{sub}</strong>
+            </> : <strong>{section}</strong>}
+          </div>
           <span className="workspace-pill" title="Every student and advisor in this workspace is fictional.">
             Sample workspace<span className="workspace-pill-detail"> · fictional records</span>
           </span>

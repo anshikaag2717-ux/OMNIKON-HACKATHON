@@ -1,93 +1,160 @@
 /* ============================================================
-   Student Root design tokens: "soft academic" enterprise UI.
+   Student Root design tokens: "Sage & Ivory".
+   Brand: Forest #263D35, Sage #527A65, Soft Sage #A8BDA8,
+   Warm Stone #E9E7D9, Ivory #FAF9F4.
    Light is the default; [data-theme="dark"] is set by the theme
-   toggle (initially following the OS preference).
+   switcher (first visit follows the OS preference).
+   Status text/background pairs meet WCAG AA (4.5:1) in both themes.
    ============================================================ */
 
 :root {
   color-scheme: light;
-  --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
-  --font-serif: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+
+  --font-heading: "DM Sans Variable", "DM Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Inter Variable", "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
   --font-mono: ui-monospace, "Cascadia Mono", Consolas, "SF Mono", monospace;
 
-  --bg: #f6f5f1;
+  /* Brand */
+  --forest: #263d35;
+  --sage: #527a65;
+  --soft-sage: #a8bda8;
+  --warm-stone: #e9e7d9;
+  --ivory: #faf9f4;
+
+  /* Surfaces and text */
+  --bg: #faf9f4;
   --surface: #ffffff;
-  --surface-2: #f9f8f5;
-  --surface-hover: #f1f0eb;
-  --border: #e3e1da;
-  --border-strong: #cfccc3;
-  --text: #1f2430;
-  --text-2: #5b6170;
-  --text-3: #80869a;
+  --surface-2: #f1f1e9;
+  --surface-hover: #e9ede5;
+  --border: #e2e4d9;
+  --border-strong: #cdd2c4;
+  --text: #263d35;
+  --text-2: #66756c;
+  --text-3: #64716a;
 
-  --primary: #2f5d8a;
-  --primary-hover: #264d74;
-  --primary-soft: #e8eff6;
+  /* Actions */
+  --primary: #365b48;
+  --primary-hover: #2c4b3b;
+  --primary-soft: #e6ede4;
   --primary-text: #ffffff;
-  --focus: #3b7cc4;
+  --focus: #527a65;
+  --focus-ring: 0 0 0 3px rgba(82, 122, 101, 0.28);
 
-  /* Risk bands / status (status palette; always paired with icon + label). */
-  --risk-high: #dc3c3d;
-  --risk-high-soft: #fbe9e9;
-  --risk-medium: #fbb315;
-  --risk-medium-soft: #fdf3dc;
-  --risk-low: #257de0;
-  --risk-low-soft: #e6f0fb;
-  --risk-none: #a3a7b3;
-  --good: #0a7c22;
-  --good-soft: #e5f4e8;
-  --danger: #b4282a;
-  --danger-soft: #fbe9e9;
-  --warning-soft: #fdf3dc;
-  --info-soft: #e8eff6;
+  /* Status marks (charts, dots, meters) */
+  --risk-high: #c65b54;
+  --risk-medium: #d39a3c;
+  --risk-low: #527a65;
+  --risk-none: #929a91;
+  --completed: #527a65;
+  --overdue: #c65b54;
 
-  --chart-bar: #257de0;
-  --gridline: #e7e7e7;
+  /* Status badges: text on tinted background */
+  --high-fg: #9b3c36;
+  --high-bg: #f7e6e4;
+  --medium-fg: #7e5512;
+  --medium-bg: #f7ecd8;
+  --low-fg: #3a5a49;
+  --low-bg: #e3ebe2;
+  --none-fg: #5a625a;
+  --none-bg: #edeee8;
+  --progress-fg: #3d5568;
+  --progress-bg: #e3eaee;
 
-  --radius: 10px;
-  --radius-sm: 6px;
-  --shadow: 0 1px 2px rgba(20, 24, 33, 0.05), 0 1px 3px rgba(20, 24, 33, 0.04);
-  --shadow-lg: 0 12px 40px rgba(20, 24, 33, 0.18);
-  --sidebar-w: 236px;
+  --danger: #a8433c;
+  --danger-hover: #923a34;
+  --danger-soft: #f7e6e4;
+  --warning-soft: #f7ecd8;
+  --info-soft: #eef1ea;
+  --good: #3a5a49;
+  --good-soft: #e3ebe2;
+
+  /* Charts */
+  --chart-bar: #527a65;
+  --chart-track: #f1f1e9;
+  --gridline: #e2e4d9;
+
+  /* Sidebar (forest in both themes) */
+  --sidebar-bg: #263d35;
+  --sidebar-border: #2f4a40;
+  --sidebar-text: #e9e7d9;
+  --sidebar-muted: #a8bda8;
+  --sidebar-hover: #2e483e;
+  --sidebar-active: #34514a;
+  --sidebar-accent: #a8bda8;
+
+  /* Shape */
+  --radius: 12px;
+  --radius-sm: 8px;
+  --radius-xs: 6px;
+  --shadow: 0 1px 2px rgba(38, 61, 53, 0.04);
+  --shadow-md: 0 4px 14px rgba(38, 61, 53, 0.07);
+  --shadow-lg: 0 18px 48px rgba(23, 30, 26, 0.18);
+  --sidebar-w: 248px;
+  --control-h: 44px;
+  --button-h: 40px;
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #15171c;
-  --surface: #1c1f26;
-  --surface-2: #20242c;
-  --surface-hover: #262a33;
-  --border: #2e333d;
-  --border-strong: #3d4350;
-  --text: #e9eaee;
-  --text-2: #a9aebb;
-  --text-3: #858b99;
 
-  --primary: #6c9fd4;
-  --primary-hover: #86b2e0;
-  --primary-soft: #1f2d3d;
-  --primary-text: #0f1520;
-  --focus: #86b2e0;
+  --bg: #171e1a;
+  --surface: #202923;
+  --surface-2: #29352d;
+  --surface-hover: #334238;
+  --border: #36443a;
+  --border-strong: #46564b;
+  --text: #edf2ec;
+  --text-2: #aab8ad;
+  --text-3: #8b998f;
 
-  --risk-high: #e25556;
-  --risk-high-soft: #3a2224;
-  --risk-medium: #fbb315;
-  --risk-medium-soft: #3a3020;
-  --risk-low: #338ced;
-  --risk-low-soft: #1d2d40;
-  --risk-none: #6b7180;
-  --good: #53c556;
-  --good-soft: #1d3322;
-  --danger: #f07071;
-  --danger-soft: #3a2224;
-  --warning-soft: #3a3020;
-  --info-soft: #1f2d3d;
+  --primary: #a8bda8;
+  --primary-hover: #bccdbb;
+  --primary-soft: #2b3a31;
+  --primary-text: #171e1a;
+  --focus: #a8bda8;
+  --focus-ring: 0 0 0 3px rgba(168, 189, 168, 0.3);
 
-  --chart-bar: #338ced;
-  --gridline: #303030;
+  --risk-high: #d9746c;
+  --risk-medium: #dda84f;
+  --risk-low: #7fa68d;
+  --risk-none: #7d867c;
+  --completed: #7fa68d;
+  --overdue: #d9746c;
 
-  --shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.5);
+  --high-fg: #f2b0aa;
+  --high-bg: #3b2624;
+  --medium-fg: #ebc685;
+  --medium-bg: #3a301d;
+  --low-fg: #bcd3bf;
+  --low-bg: #253a2d;
+  --none-fg: #c3c9c1;
+  --none-bg: #2e3730;
+  --progress-fg: #b3c9d8;
+  --progress-bg: #22323c;
+
+  --danger: #e9908a;
+  --danger-hover: #f0a7a2;
+  --danger-soft: #3b2624;
+  --warning-soft: #3a301d;
+  --info-soft: #26322b;
+  --good: #bcd3bf;
+  --good-soft: #253a2d;
+
+  --chart-bar: #7fa68d;
+  --chart-track: #29352d;
+  --gridline: #36443a;
+
+  --sidebar-bg: #121915;
+  --sidebar-border: #26302a;
+  --sidebar-text: #e2e8e1;
+  --sidebar-muted: #93a396;
+  --sidebar-hover: #1d2721;
+  --sidebar-active: #24322a;
+  --sidebar-accent: #a8bda8;
+
+  --shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-md: 0 4px 14px rgba(0, 0, 0, 0.28);
+  --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.5);
 }
 
 *,
@@ -98,21 +165,27 @@
 
 html {
   font-size: 15px;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
   margin: 0;
   font-family: var(--font-sans);
-  line-height: 1.5;
+  font-size: 0.95rem;
+  line-height: 1.55;
   color: var(--text);
   background: var(--bg);
   -webkit-font-smoothing: antialiased;
+  font-feature-settings: "cv11", "ss01";
 }
 
 h1, h2, h3 {
   margin: 0;
   color: var(--text);
+  font-family: var(--font-heading);
+  font-weight: 600;
   line-height: 1.25;
+  letter-spacing: -0.01em;
 }
 
 p {
@@ -126,6 +199,7 @@ a {
 
 a:hover {
   text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
 button,

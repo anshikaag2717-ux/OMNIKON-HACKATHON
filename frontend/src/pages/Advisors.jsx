@@ -1,6 +1,7 @@
 import { Alert, Card, EmptyState, ErrorState, PageHeader, Spinner } from "../components/ui.jsx";
 import { loadAllInterventions } from "../lib/advisors.js";
 import { useResource } from "../lib/hooks.js";
+import { UserRoundCheck } from "../lib/icons.js";
 
 const OPEN = new Set(["planned", "in_progress"]);
 
@@ -47,7 +48,7 @@ export default function Advisors() {
           )}
           <Card padded={false}>
             {data.named.length === 0 ? (
-              <EmptyState title="No advisors assigned yet">
+              <EmptyState icon={UserRoundCheck} title="No advisors assigned yet">
                 Assign an advisor when you create or update an intervention, and they will appear here.
               </EmptyState>
             ) : (

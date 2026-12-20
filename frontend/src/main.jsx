@@ -1,5 +1,8 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+// Self-hosted variable fonts (no requests to third-party font servers).
+import "@fontsource-variable/inter";
+import "@fontsource-variable/dm-sans";
 import "./index.css";
 import "./styles/app.css";
 import App from "./App.jsx";

@@ -1,7 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, SEMESTERS } from "../api/endpoints.js";
 import { StudentForm } from "../components/StudentForm.jsx";
-import { Button, Card, EmptyState, ErrorState, PageHeader, Pagination, RiskBadge, Spinner } from "../components/ui.jsx";
+import { Icon } from "../components/Icon.jsx";
+import { Button, Card, EmptyState, ErrorState, PageHeader, Pagination, RiskBadge, SearchInput, Spinner } from "../components/ui.jsx";
+import { ListFilter, UserPlus, Users } from "../lib/icons.js";
+import { RISK_LABELS } from "../lib/labels.js";
 import { formatDate } from "../lib/format.js";
 import { navigate, useDebounced, useResource } from "../lib/hooks.js";
 
@@ -67,18 +70,19 @@ export default function Students({ query }) {
         eyebrow="Records"
         title="Students"
         description="Each student's latest risk indicator, assigned advisors and open interventions."
-        actions={<Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>}
+        actions={<Button variant="primary" icon={UserPlus} onClick={() => setCreating(true)}>Add student</Button>}
       />
 
       <Card padded={false}>
         <div className="toolbar">
-          <input className="search" type="search" placeholder="Search by name or student ID…" aria-label="Search students"
+          <SearchInput className="search" placeholder="Search by name or student ID…" aria-label="Search students"
             value={search} onChange={(e) => setSearch(e.target.value)} maxLength={100} />
+          <Icon as={ListFilter} className="toolbar-icon" />
           <select aria-label="Latest risk level" value={filters.risk_level} onChange={(e) => update({ risk_level: e.target.value })}>
             <option value="">All risk levels</option>
-            <option value="High">High priority</option>
-            <option value="Medium">Elevated</option>
-            <option value="Low">Standard</option>
+            <option value="High">{RISK_LABELS.High}</option>
+            <option value="Medium">{RISK_LABELS.Medium}</option>
+            <option value="Low">{RISK_LABELS.Low}</option>
             <option value="not_assessed">Not assessed</option>
           </select>
           <select aria-label="Year of study" value={filters.semester} onChange={(e) => update({ semester: e.target.value })}>
@@ -102,8 +106,8 @@ export default function Students({ query }) {
           <EmptyState title="This page is past the last result"
             action={<Button onClick={() => update({ offset: 0 })}>Go to the first page</Button>} />
         ) : data.items.length === 0 ? (
-          filtered ? <EmptyState title="No students match these filters" /> : (
-            <EmptyState title="No students yet" action={<Button variant="primary" onClick={() => setCreating(true)}>Add student</Button>}>
+          filtered ? <EmptyState title="No students match these filters" icon={ListFilter}>Try a different search or clear the filters.</EmptyState> : (
+            <EmptyState title="No students yet" icon={Users} action={<Button variant="primary" icon={UserPlus} onClick={() => setCreating(true)}>Add student</Button>}>
               Add a student record to begin.
             </EmptyState>
           )

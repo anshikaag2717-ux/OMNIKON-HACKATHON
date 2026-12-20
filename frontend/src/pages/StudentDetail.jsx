@@ -4,11 +4,13 @@ import { AssessmentResult } from "../components/AssessmentResult.jsx";
 import { InterventionCreateForm, InterventionEditor } from "../components/InterventionForms.jsx";
 import { StudentForm } from "../components/StudentForm.jsx";
 import {
-  Alert, Button, Card, EmptyState, ErrorState, KeyValue, Link, PageHeader, Pagination, PriorityBadge, RiskBadge,
+  Alert, BackLink, Button, Card, EmptyState, ErrorState, KeyValue, PageHeader, Pagination, PriorityBadge, RiskBadge,
   Spinner, StatusBadge,
 } from "../components/ui.jsx";
 import { formatDate, formatDateTime, formatPercentile, formatProbability, humanize } from "../lib/format.js";
+import { Icon } from "../components/Icon.jsx";
 import { navigate, useResource } from "../lib/hooks.js";
+import { CalendarDays, ClipboardCheck, Handshake, Pencil, Plus, Trash2 } from "../lib/icons.js";
 import { useModelInfo } from "../lib/modelInfo.js";
 
 const HISTORY_LIMIT = 10;
@@ -22,8 +24,8 @@ function AssessmentHistory({ studentId, selectedId, onSelect, version }) {
   if (error) return <ErrorState error={error} onRetry={reload} compact />;
   if (!data) return <Spinner />;
   if (data.total === 0) {
-    return <EmptyState title="No assessments yet"
-      action={<Button variant="primary" onClick={() => navigate("/assess", { student: studentId })}>Run first assessment</Button>}>
+    return <EmptyState title="No assessments yet" icon={ClipboardCheck}
+      action={<Button variant="primary" icon={ClipboardCheck} onClick={() => navigate("/assess", { student: studentId })}>Run first assessment</Button>}>
       Each assessment is kept as a permanent record.
     </EmptyState>;
   }
@@ -90,7 +92,7 @@ function Interventions({ studentId, version, onOpen }) {
         </select>
       </div>
       {error ? <ErrorState error={error} onRetry={reload} compact /> : !data ? <Spinner /> : data.total === 0 ? (
-        <EmptyState title={state ? "No interventions match" : "No interventions recorded"} />
+        <EmptyState title={state ? "No interventions match" : "No interventions recorded"} icon={Handshake} />
       ) : (
         <>
           <ul className="list">
@@ -101,7 +103,8 @@ function Interventions({ studentId, version, onOpen }) {
                     <strong>{humanize(i.intervention_type)}</strong>
                     <span className="muted clamp">{i.description}</span>
                     <span className="muted small">
-                      {i.assigned_to || "Unassigned"} · due {formatDate(i.due_date)}
+                      {i.assigned_to || "No advisor yet"} ·{" "}
+                      <span className="inline-meta"><Icon as={CalendarDays} size={14} />{i.due_date ? `Due ${formatDate(i.due_date)}` : "No due date"}</span>
                       {i.completed_at && ` · completed ${formatDate(i.completed_at)}`}
                       {i.has_outcome_notes && " · has notes"}
                     </span>
@@ -143,7 +146,7 @@ export default function StudentDetail({ id }) {
   if (student.error) {
     return (
       <div className="page">
-        <Link to="/students">← Students</Link>
+        <BackLink to="/students">Students</BackLink>
         <ErrorState error={student.error.status === 404 ? { message: "This student does not exist (it may have been deleted)." } : student.error}
           onRetry={student.error.status === 404 ? undefined : student.reload} />
       </div>
@@ -166,16 +169,16 @@ export default function StudentDetail({ id }) {
 
   return (
     <div className="page">
-      <Link to="/students" className="back-link">← Students</Link>
+      <BackLink to="/students">Students</BackLink>
       <PageHeader
         eyebrow={s.student_code}
         title={s.name}
         description={`${s.department} · ${s.semester} · enrolled ${s.enrollment_year}`}
         actions={<>
-          <Button onClick={() => setEditing(true)}>Edit</Button>
-          <Button variant="danger-ghost" onClick={remove}>Delete</Button>
-          <Button onClick={() => setPlanning({ preset: {} })}>New intervention</Button>
-          <Button variant="primary" onClick={() => navigate("/assess", { student: s.id })}>New assessment</Button>
+          <Button variant="danger-ghost" icon={Trash2} onClick={remove}>Delete</Button>
+          <Button icon={Pencil} onClick={() => setEditing(true)}>Edit</Button>
+          <Button icon={Handshake} onClick={() => setPlanning({ preset: {} })}>New intervention</Button>
+          <Button variant="primary" icon={ClipboardCheck} onClick={() => navigate("/assess", { student: s.id })}>New assessment</Button>
         </>}
       />
       {notice && <Alert kind={notice.kind} onClose={() => setNotice(null)}>{notice.text}</Alert>}
@@ -192,7 +195,7 @@ export default function StudentDetail({ id }) {
         </div>
         <div className="stack">
           <Card title="Student record">
-            <KeyValue items={[
+            <KeyValue list items={[
               ["Student ID", <span className="mono" key="c">{s.student_code}</span>],
               ["Department", s.department],
               ["Year of study", s.semester],
@@ -201,7 +204,7 @@ export default function StudentDetail({ id }) {
               ["Record updated", formatDateTime(s.updated_at)],
             ]} />
           </Card>
-          <Card title="Interventions" actions={<Button size="sm" onClick={() => setPlanning({ preset: {} })}>Add</Button>} padded={false}>
+          <Card title="Interventions" actions={<Button size="sm" icon={Plus} onClick={() => setPlanning({ preset: {} })}>Add</Button>} padded={false}>
             <Interventions studentId={s.id} version={version} onOpen={setOpenId} />
           </Card>
         </div>

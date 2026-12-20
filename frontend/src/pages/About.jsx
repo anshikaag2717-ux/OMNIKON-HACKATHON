@@ -1,4 +1,4 @@
-import { Alert, Card, ErrorState, KeyValue, PageHeader, Spinner } from "../components/ui.jsx";
+import { Alert, Card, ErrorState, KeyValue, PageHeader, RiskBadge, Spinner } from "../components/ui.jsx";
 import { DECISION_SUPPORT_NOTE } from "../components/AssessmentResult.jsx";
 import { useModelInfo } from "../lib/modelInfo.js";
 
@@ -39,11 +39,11 @@ export default function About() {
           <Card title="Risk levels" subtitle={data.risk_bands.method}>
             <div className="table-wrap">
               <table className="table">
-                <thead><tr><th>Level</th><th>Label</th><th className="num">Score from</th><th>Suggested action</th></tr></thead>
+                <thead><tr><th>Shown as</th><th>Model label</th><th className="num">Score from</th><th>Suggested action</th></tr></thead>
                 <tbody>
                   {data.risk_bands.bands.map((b) => (
                     <tr key={b.name}>
-                      <td>{b.name}</td><td>{b.label}</td>
+                      <td><RiskBadge level={b.name} /></td><td>{b.label}</td>
                       <td className="num">{(b.min_score * 100).toFixed(1)}%</td><td>{b.suggested_action}</td>
                     </tr>
                   ))}

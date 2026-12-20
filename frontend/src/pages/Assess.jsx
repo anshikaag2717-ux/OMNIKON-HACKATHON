@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { api } from "../api/endpoints.js";
 import { AssessmentResult, DECISION_SUPPORT_NOTE } from "../components/AssessmentResult.jsx";
-import { modelDepartmentFor } from "../lib/format.js";
+import { Icon } from "../components/Icon.jsx";
 import { InterventionCreateForm } from "../components/InterventionForms.jsx";
-import { Alert, Button, Card, ErrorState, Field, Link, PageHeader, Spinner } from "../components/ui.jsx";
+import {
+  Alert, BackLink, Button, Card, ErrorState, Field, Link, PageHeader, RiskBadge, SearchInput, Spinner,
+} from "../components/ui.jsx";
+import { modelDepartmentFor } from "../lib/format.js";
 import { navigate, useDebounced, useResource } from "../lib/hooks.js";
+import { ClipboardCheck, Info, Pencil } from "../lib/icons.js";
 import { useModelInfo } from "../lib/modelInfo.js";
 
 function StudentPicker({ selectedId, onSelect }) {
@@ -22,15 +26,15 @@ function StudentPicker({ selectedId, onSelect }) {
       <div className="picked">
         <div>
           <strong>{s.name}</strong>
-          <span className="muted"><span className="mono">{s.student_code}</span> · {s.department} · {s.semester}</span>
+          <span className="muted small"><span className="mono">{s.student_code}</span> · {s.department} · {s.semester}</span>
         </div>
-        <Button size="sm" onClick={() => onSelect(null)}>Change</Button>
+        <Button size="sm" icon={Pencil} onClick={() => onSelect(null)}>Change student</Button>
       </div>
     );
   }
   return (
     <div className="picker">
-      <input type="search" placeholder="Search by name or student ID…" aria-label="Search students"
+      <SearchInput placeholder="Search by name or student ID…" aria-label="Search students"
         value={text} onChange={(e) => setText(e.target.value)} maxLength={100} autoFocus />
       {results.error ? <ErrorState error={results.error} onRetry={results.reload} compact /> : !results.data ? <Spinner /> :
         results.data.items.length === 0 ? (
@@ -40,8 +44,14 @@ function StudentPicker({ selectedId, onSelect }) {
             {results.data.items.map((s) => (
               <li key={s.id}>
                 <button type="button" className="list-row" onClick={() => onSelect(s.id)}>
-                  <div><strong>{s.name}</strong><span className="muted mono">{s.student_code}</span></div>
-                  <span className="muted">{s.semester}</span>
+                  <div>
+                    <strong>{s.name}</strong>
+                    <span className="muted small"><span className="mono">{s.student_code}</span> · {s.department}</span>
+                  </div>
+                  <div className="list-row-end">
+                    <span className="muted small">{s.semester}</span>
+                    <RiskBadge level={s.latest_assessment?.risk_level} />
+                  </div>
                 </button>
               </li>
             ))}
@@ -50,6 +60,27 @@ function StudentPicker({ selectedId, onSelect }) {
     </div>
   );
 }
+
+// The model's inputs, grouped the way an advisor thinks about a student.
+// Anything the model adds later still appears, under "Other details".
+const GROUPS = [
+  {
+    title: "Academic performance",
+    hint: "Recent grades, attendance and coursework.",
+    fields: ["GPA", "Attendance_Rate", "Assignment_Delay_Days", "Study_Hours_per_Day"],
+  },
+  {
+    title: "Wellbeing and circumstances",
+    hint: "Factors outside the classroom that can affect progress. Leave optional fields blank if unknown.",
+    fields: ["Stress_Index", "Travel_Time_Minutes", "Part_Time_Job", "Internet_Access", "Scholarship", "Family_Income",
+      "Parental_Education"],
+  },
+  {
+    title: "Student profile",
+    hint: "Year and department are preselected from the student record. The model groups programmes into five broad departments.",
+    fields: ["Age", "Semester", "Department"],
+  },
+];
 
 function initialInputs(info, student) {
   const values = {};
@@ -65,9 +96,41 @@ function initialInputs(info, student) {
   return values;
 }
 
+function InputField({ field, kind, value, onChange, error }) {
+  if (kind === "numeric") {
+    return (
+      <Field name={field.name} label={`${field.label}${field.unit ? ` (${field.unit})` : ""}`} required={field.required}
+        error={error}
+        hint={field.required ? `Between ${field.valid_range[0]} and ${field.valid_range[1]}` : `Optional · ${field.imputed_with} used if blank`}>
+        <input id={field.name} type="number" inputMode="decimal" step="any" min={field.valid_range[0]} max={field.valid_range[1]}
+          value={value} onChange={onChange} required={field.required} aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${field.name}-error` : undefined} />
+      </Field>
+    );
+  }
+  return (
+    <Field name={field.name} label={field.name.replace(/_/g, " ")} required={field.required} error={error}
+      hint={field.required ? null : `Optional · "${field.imputed_with}" used if blank`}>
+      <select id={field.name} value={value} onChange={onChange} aria-invalid={error ? true : undefined}
+        aria-describedby={error ? `${field.name}-error` : undefined}>
+        <option value="">{field.required ? "Select…" : "Not provided"}</option>
+        {field.categories.map((c) => <option key={c} value={c}>{field.category_labels?.[c] || c}</option>)}
+      </select>
+    </Field>
+  );
+}
+
 function InputsForm({ info, student, onSubmit, submitting, errors }) {
   const [values, setValues] = useState(() => initialInputs(info, student));
   const set = (name) => (e) => setValues((v) => ({ ...v, [name]: e.target.value }));
+
+  const byName = new Map([
+    ...info.inputs.numeric.map((f) => [f.name, { field: f, kind: "numeric" }]),
+    ...info.inputs.categorical.map((f) => [f.name, { field: f, kind: "categorical" }]),
+  ]);
+  const grouped = new Set(GROUPS.flatMap((g) => g.fields));
+  const others = [...byName.keys()].filter((n) => !grouped.has(n));
+  const sections = [...GROUPS, ...(others.length ? [{ title: "Other details", hint: null, fields: others }] : [])];
 
   function submit(e) {
     e.preventDefault();
@@ -83,35 +146,46 @@ function InputsForm({ info, student, onSubmit, submitting, errors }) {
 
   return (
     <form onSubmit={submit} noValidate>
-      <h3 className="form-section">Academic and situational signals</h3>
-      <div className="input-grid">
-        {info.inputs.numeric.map((f) => (
-          <Field key={f.name} name={f.name} label={`${f.label}${f.unit ? ` (${f.unit})` : ""}`} required={f.required}
-            error={errors[f.name]}
-            hint={f.required ? `Valid ${f.valid_range[0]}–${f.valid_range[1]}` : `Optional · typical value used if blank (${f.imputed_with})`}>
-            <input id={f.name} type="number" step="any" min={f.valid_range[0]} max={f.valid_range[1]}
-              value={values[f.name]} onChange={set(f.name)} required={f.required} />
-          </Field>
-        ))}
-      </div>
-      <h3 className="form-section">Context</h3>
-      <p className="muted small">The model groups programmes into five broad departments; the closest one is preselected.</p>
-      <div className="input-grid">
-        {info.inputs.categorical.map((f) => (
-          <Field key={f.name} name={f.name} label={f.name.replace(/_/g, " ")} required={f.required} error={errors[f.name]}
-            hint={f.required ? null : `Optional · "${f.imputed_with}" used if blank`}>
-            <select id={f.name} value={values[f.name]} onChange={set(f.name)}>
-              <option value="">{f.required ? "Select…" : "Not provided"}</option>
-              {f.categories.map((c) => <option key={c} value={c}>{f.category_labels?.[c] || c}</option>)}
-            </select>
-          </Field>
-        ))}
-      </div>
-      <p className="muted small">Gender is not collected: the model does not use it.</p>
+      {sections.map((section) => {
+        const fields = section.fields.filter((n) => byName.has(n));
+        if (fields.length === 0) return null;
+        return (
+          <fieldset key={section.title} className="form-block">
+            <legend className="form-section">{section.title}</legend>
+            {section.hint && <p className="form-section-hint">{section.hint}</p>}
+            <div className="input-grid">
+              {fields.map((name) => {
+                const { field, kind } = byName.get(name);
+                return <InputField key={name} field={field} kind={kind} value={values[name]} onChange={set(name)} error={errors[name]} />;
+              })}
+            </div>
+          </fieldset>
+        );
+      })}
       <div className="form-actions">
-        <Button variant="primary" type="submit" disabled={submitting}>{submitting ? "Assessing…" : "Run and save assessment"}</Button>
+        <p className="muted small"><span className="required">*</span> Required. Gender is not collected: the model does not use it.</p>
+        <Button variant="primary" type="submit" icon={ClipboardCheck} disabled={submitting}>
+          {submitting ? "Saving assessment…" : "Save assessment"}
+        </Button>
       </div>
     </form>
+  );
+}
+
+function Steps({ current }) {
+  const steps = ["Student", "Details", "Result"];
+  return (
+    <ol className="steps" aria-label="Assessment steps">
+      {steps.map((label, i) => {
+        const n = i + 1;
+        const state = n < current ? "is-done" : n === current ? "is-current" : "";
+        return (
+          <li key={label} className={state} aria-current={n === current ? "step" : undefined}>
+            <span>{n}</span>{label}
+          </li>
+        );
+      })}
+    </ol>
   );
 }
 
@@ -147,14 +221,17 @@ export default function Assess({ query }) {
     navigate("/assess", { student: id });
   };
 
+  const step = result ? 3 : studentId ? 2 : 1;
+
   return (
     <div className="page">
-      <Link to="/assessments" className="back-link">← Assessments</Link>
+      <BackLink to="/assessments">Assessments</BackLink>
       <PageHeader eyebrow="Assessments" title="New assessment"
-        description="Record a student's current academic signals. The result is saved to their assessment history." />
-      {!result && <p className="page-note">{DECISION_SUPPORT_NOTE}</p>}
+        description="Record a student's current academic signals. The result is saved to their assessment history."
+        actions={<Steps current={step} />} />
+      {!result && <p className="page-note"><Icon as={Info} size={17} />{DECISION_SUPPORT_NOTE}</p>}
 
-      <Card title="1. Student">
+      <Card title="Student" subtitle={studentId ? null : "Search for the student you want to assess."}>
         <StudentPicker selectedId={studentId} onSelect={select} />
       </Card>
 
@@ -170,7 +247,7 @@ export default function Assess({ query }) {
       )}
 
       {studentId && !result && (
-        <Card title="2. Inputs" subtitle="Fields marked * are required. Values are validated by the server.">
+        <Card title="Assessment details" subtitle="Values are checked by the server before anything is saved.">
           {error && <Alert kind="error" title="Assessment not saved">
             {error.code === "invalid_input" ? "Check the highlighted fields." : error.message}
           </Alert>}

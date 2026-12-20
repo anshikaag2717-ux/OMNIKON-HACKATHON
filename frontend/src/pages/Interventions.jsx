@@ -2,7 +2,9 @@ import { useState } from "react";
 import { api, PRIORITIES, STATUSES, STATUS_LABELS } from "../api/endpoints.js";
 import { InterventionCreateForm, InterventionEditor } from "../components/InterventionForms.jsx";
 import { Button, Card, EmptyState, ErrorState, PageHeader, Pagination, PriorityBadge, Spinner, StatusBadge } from "../components/ui.jsx";
+import { Icon } from "../components/Icon.jsx";
 import { formatDate, humanize } from "../lib/format.js";
+import { CalendarDays, Handshake, ListFilter } from "../lib/icons.js";
 import { useAdvisorNames } from "../lib/advisors.js";
 import { navigate, useResource } from "../lib/hooks.js";
 
@@ -32,6 +34,7 @@ export default function Interventions({ query }) {
 
       <Card padded={false}>
         <div className="toolbar">
+          <Icon as={ListFilter} className="toolbar-icon" />
           <select aria-label="State" value={filters.state} onChange={(e) => update({ state: e.target.value })}>
             <option value="">Open and closed</option>
             <option value="open">Open</option>
@@ -67,7 +70,7 @@ export default function Interventions({ query }) {
           <EmptyState title="This page is past the last result"
             action={<Button onClick={() => update({ offset: 0 })}>Go to the first page</Button>} />
         ) : data.items.length === 0 ? (
-          <EmptyState title={filtered ? "No interventions match these filters" : "No interventions yet"}>
+          <EmptyState icon={filtered ? ListFilter : Handshake} title={filtered ? "No interventions match these filters" : "No interventions yet"}>
             {!filtered && "Create interventions from a student's page or from an assessment's suggested support."}
           </EmptyState>
         ) : (
@@ -91,8 +94,8 @@ export default function Interventions({ query }) {
                     <td><a href={`#/students/${i.student_id}`} className="mono" onClick={(e) => e.stopPropagation()}>{i.student_code}</a></td>
                     <td><PriorityBadge priority={i.priority} /></td>
                     <td><StatusBadge intervention={i} /></td>
-                    <td>{i.assigned_to || <span className="muted">Unassigned</span>}</td>
-                    <td>{formatDate(i.due_date)}</td>
+                    <td>{i.assigned_to || <span className="muted">No advisor yet</span>}</td>
+                    <td>{i.due_date ? <span className="inline-meta"><Icon as={CalendarDays} size={15} />{formatDate(i.due_date)}</span> : "—"}</td>
                     <td>{i.completed_at ? formatDate(i.completed_at) : "—"}</td>
                   </tr>
                 ))}

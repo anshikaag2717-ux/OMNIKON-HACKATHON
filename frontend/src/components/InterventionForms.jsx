@@ -4,6 +4,9 @@ import { formatDateTime, humanize } from "../lib/format.js";
 import { useAdvisorNames } from "../lib/advisors.js";
 import { useResource } from "../lib/hooks.js";
 import { Alert, Button, Field, KeyValue, Link, Modal, PriorityBadge, Spinner, StatusBadge, ErrorState } from "./ui.jsx";
+import { CircleCheck, Clock, X } from "../lib/icons.js";
+
+const STATUS_ACTION_ICONS = { in_progress: Clock, completed: CircleCheck, cancelled: X };
 
 const TYPES = ["academic_support", "attendance_followup", "wellbeing_support", "financial_guidance",
   "time_management", "advisor_meeting", "other"];
@@ -247,7 +250,7 @@ function EditorBody({ item, onClose, onChanged, onFollowUp }) {
           </span>
         ) : transitions.map((s) => (
           <Button key={s} size="sm" variant={s === "completed" ? "primary" : s === "cancelled" ? "danger-ghost" : "secondary"}
-            disabled={saving}
+            icon={STATUS_ACTION_ICONS[s]} disabled={saving}
             onClick={() => {
               if (s === "cancelled" && !window.confirm("Cancel this intervention? Closed interventions cannot be reopened.")) return;
               if (s === "completed" && !window.confirm("Mark as completed? Closed interventions cannot be reopened.")) return;
